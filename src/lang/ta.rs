@@ -837,5 +837,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("IP blacklisting", ""),
         ("ip_blacklist_tip", ""),
         ("Use IP blacklisting", "தடுக்கப்பட்ட IP முகவரிகளின் பட்டியலைப் பயன்படுத்து"),
+        ("Dock connection manager to the right", ""),
+        ("Use banner mode for the accept window", ""),
     ].iter().cloned().collect();
 }

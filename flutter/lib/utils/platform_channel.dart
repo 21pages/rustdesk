@@ -29,6 +29,11 @@ class RdPlatformChannel {
     }
   }
 
+  Future<void> setCmBannerWindow() {
+    assert(isWindows);
+    return _hostMethodChannel.invokeMethod('setCmBannerWindow');
+  }
+
   /// Bump the position of the mouse cursor, if applicable
   Future<bool> bumpMouse({required int dx, required int dy}) async {
     // No debug output; this call is too chatty.
