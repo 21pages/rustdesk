@@ -30,7 +30,7 @@ class RdPlatformChannel {
   }
 
   Future<void> setCmBannerWindow() {
-    assert(isWindows);
+    assert(isWindows || isLinux);
     return _hostMethodChannel.invokeMethod('setCmBannerWindow');
   }
 
