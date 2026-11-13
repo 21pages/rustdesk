@@ -29,9 +29,25 @@ class RdPlatformChannel {
     }
   }
 
+  Future<bool> isCmBannerSupported() async {
+    if (!isLinux) return true;
+    return await _hostMethodChannel.invokeMethod<bool>('isCmBannerSupported') ??
+        false;
+  }
+
   Future<void> setCmBannerWindow() {
-    assert(isWindows || isLinux);
+    assert(isWindows || isLinux || isMacOS);
     return _hostMethodChannel.invokeMethod('setCmBannerWindow');
+  }
+
+  Future<void> setCmBannerBounds(Rect bounds) {
+    assert(isLinux);
+    return _hostMethodChannel.invokeMethod('setCmBannerBounds', {
+      'x': bounds.left,
+      'y': bounds.top,
+      'width': bounds.width,
+      'height': bounds.height,
+    });
   }
 
   /// Bump the position of the mouse cursor, if applicable
