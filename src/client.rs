@@ -367,6 +367,16 @@ fn tcp_punch_allowed() -> bool {
             || crate::get_webrtc_enabled())
 }
 
+pub(crate) fn is_outgoing_connection_disabled(conn_type: ConnType) -> bool {
+    let option = match conn_type {
+        ConnType::VIEW_CAMERA => keys::OPTION_DISABLE_VIEW_CAMERA,
+        ConnType::TERMINAL => keys::OPTION_DISABLE_TERMINAL,
+        ConnType::PORT_FORWARD | ConnType::RDP => keys::OPTION_DISABLE_TCP_TUNNELING,
+        _ => return false,
+    };
+    get_builtin_option(option) == "Y"
+}
+
 impl Client {
     const CLIENT_CLIPBOARD_NAME: &'static str = "client-clipboard";
 

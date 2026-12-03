@@ -1972,6 +1972,10 @@ impl<T: InvokeUiSession> Session<T> {
 
 #[tokio::main(flavor = "current_thread")]
 pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
+    if crate::client::is_outgoing_connection_disabled(handler.lc.read().unwrap().conn_type) {
+        handler.on_error("Connection not allowed");
+        return;
+    }
     #[cfg(any(target_os = "android", target_os = "ios"))]
     let (sender, receiver) = mpsc::unbounded_channel::<Data>();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

@@ -228,9 +228,9 @@ void main() {
   for (final (option, label) in [
     (kOptionHideToolbarOsPassword, 'OS Password'),
     (kOptionHideToolbarSendClipboardKeystrokes, 'Send clipboard keystrokes'),
-    (kOptionHideToolbarViewCamera, 'View camera'),
-    (kOptionHideToolbarTerminal, 'Terminal (beta)'),
-    (kOptionHideToolbarTcpTunneling, 'TCP tunneling'),
+    (kOptionDisableViewCamera, 'View camera'),
+    (kOptionDisableTerminal, 'Terminal (beta)'),
+    (kOptionDisableTcpTunneling, 'TCP tunneling'),
   ]) {
     testWidgets('hiding $label leaves file transfer available', (tester) async {
       final binding = _ToolbarBinding();

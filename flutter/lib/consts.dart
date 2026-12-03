@@ -215,9 +215,9 @@ const String kOptionHideAccountPasswordLogin = "hide-account-password-login";
 const String kOptionHideToolbarOsPassword = "hide-toolbar-os-password";
 const String kOptionHideToolbarSendClipboardKeystrokes =
     "hide-toolbar-send-clipboard-keystrokes";
-const String kOptionHideToolbarViewCamera = "hide-toolbar-view-camera";
-const String kOptionHideToolbarTerminal = "hide-toolbar-terminal";
-const String kOptionHideToolbarTcpTunneling = "hide-toolbar-tcp-tunneling";
+const String kOptionDisableViewCamera = "disable-view-camera";
+const String kOptionDisableTerminal = "disable-terminal";
+const String kOptionDisableTcpTunneling = "disable-tcp-tunneling";
 const String kOptionHideToolbarSwitchSides = "hide-toolbar-switch-sides";
 const String kOptionHideToolbarScreenshot = "hide-toolbar-screenshot";
 const String kOptionHideToolbarVoiceCall = "hide-toolbar-voice-call";

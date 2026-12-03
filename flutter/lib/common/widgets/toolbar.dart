@@ -599,21 +599,21 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
           child: Text(translate('Transfer file')),
           onPressed: () => connectWithToken(isFileTransfer: true)),
     );
-    if (bind.mainGetBuildinOption(key: kOptionHideToolbarViewCamera) != 'Y') {
+    if (!isViewCameraDisabled()) {
       v.add(
         TTextMenu(
             child: Text(translate('View camera')),
             onPressed: () => connectWithToken(isViewCamera: true)),
       );
     }
-    if (bind.mainGetBuildinOption(key: kOptionHideToolbarTerminal) != 'Y') {
+    if (!isTerminalDisabled()) {
       v.add(
         TTextMenu(
             child: Text('${translate('Terminal')} (beta)'),
             onPressed: () => connectWithToken(isTerminal: true)),
       );
     }
-    if (bind.mainGetBuildinOption(key: kOptionHideToolbarTcpTunneling) != 'Y') {
+    if (!isTcpTunnelingDisabled()) {
       v.add(
         TTextMenu(
             child: Text(translate('TCP tunneling')),
