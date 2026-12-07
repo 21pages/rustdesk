@@ -1234,11 +1234,11 @@ void checkClickTime(int id, Function() callback) async {
     callback();
     return;
   }
-  var clickCallbackTime = DateTime.now().millisecondsSinceEpoch;
+  final elapsed = Stopwatch()..start();
   await bind.cmCheckClickTime(connId: id);
   Timer(const Duration(milliseconds: 120), () async {
-    var d = clickCallbackTime - await bind.cmGetClickTime();
-    if (d > 120) callback();
+    final clickAgeMs = await bind.cmGetClickTime();
+    if (clickAgeMs - elapsed.elapsedMilliseconds > 120) callback();
   });
 }
 

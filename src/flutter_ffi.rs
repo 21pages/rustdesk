@@ -2297,11 +2297,9 @@ pub fn cm_check_click_time(conn_id: i32) {
     crate::ui_cm_interface::check_click_time(conn_id)
 }
 
+/// Milliseconds since the last reported remote input, or i64::MAX if there was none.
 pub fn cm_get_click_time() -> f64 {
-    #[cfg(not(any(target_os = "ios")))]
-    return crate::ui_cm_interface::get_click_time() as _;
-    #[cfg(any(target_os = "ios"))]
-    return 0 as _;
+    crate::ui_cm_interface::get_click_age_ms() as _
 }
 
 pub fn cm_switch_permission(conn_id: i32, name: String, enabled: bool) {

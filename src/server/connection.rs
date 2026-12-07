@@ -246,7 +246,25 @@ fn should_use_terminal_os_login_scope(is_terminal: bool, os_login_username: &str
 lazy_static::lazy_static! {
     static ref WALLPAPER_REMOVER: Arc<Mutex<Option<WallPaperRemover>>> = Default::default();
 }
-pub static CLICK_TIME: AtomicI64 = AtomicI64::new(0);
+static LAST_CLICK: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn record_click() {
+    *LAST_CLICK.lock().unwrap() = Some(Instant::now());
+}
+
+pub(crate) fn click_time_response(request: i64) -> ipc::Data {
+    let age_ms = LAST_CLICK
+        .lock()
+        .unwrap()
+        .map(|t| t.elapsed().as_millis() as u64);
+    if request == ipc::CLICK_AGE_REQUEST {
+        ipc::Data::ClickAgeMs(age_ms)
+    } else {
+        // Older connection managers compare the reply against their wall clock.
+        ipc::Data::ClickTime(age_ms.map_or(0, |age| get_time() - age as i64))
+    }
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub static MOUSE_MOVE_TIME: AtomicI64 = AtomicI64::new(0);
 
@@ -1356,7 +1374,7 @@ impl Connection<'_> {
                         if press {
                             msg.down = true;
                         }
-                        CLICK_TIME.store(get_time(), Ordering::SeqCst);
+                        record_click();
                         handle_key(&msg);
                         if press {
                             msg.down = false;
@@ -2642,7 +2660,7 @@ impl Connection<'_> {
         key_event.set_seq(password);
         self.input_key(key_event.clone(), false);
         key_event.set_control_key(ControlKey::Return);
-        CLICK_TIME.store(get_time(), Ordering::SeqCst);
+        record_click();
         MOUSE_MOVE_TIME.store(get_time(), Ordering::SeqCst);
         self.input_key(key_event, true);
     }
@@ -3341,7 +3359,7 @@ impl Connection<'_> {
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     if self.peer_keyboard_enabled() {
                         if is_left_up(&me) {
-                            CLICK_TIME.store(get_time(), Ordering::SeqCst);
+                            record_click();
                         } else {
                             MOUSE_MOVE_TIME.store(get_time(), Ordering::SeqCst);
                         }
@@ -6717,9 +6735,8 @@ async fn start_ipc(
                     }
                     Ok(Some(data)) => {
                         match data {
-                            ipc::Data::ClickTime(_)=> {
-                                let ct = CLICK_TIME.load(Ordering::SeqCst);
-                                let data = ipc::Data::ClickTime(ct);
+                            ipc::Data::ClickTime(request) => {
+                                let data = click_time_response(request);
                                 stream.send(&data).await?;
                             }
                             // FileBlockFromCM: data is always sent separately via send_raw.
@@ -7471,6 +7488,21 @@ mod test {
     // The registry is process-global and the harness runs tests in parallel threads, so every
     // test that admits connections holds this first; a poisoned lock is still a lock.
     static UNAUTHORIZED_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[tokio::test(start_paused = true)]
+    async fn click_age_follows_monotonic_time() {
+        record_click();
+        time::advance(Duration::from_millis(120)).await;
+        assert!(matches!(
+            click_time_response(ipc::CLICK_AGE_REQUEST),
+            ipc::Data::ClickAgeMs(Some(120))
+        ));
+        time::advance(Duration::from_millis(1)).await;
+        assert!(matches!(
+            click_time_response(ipc::CLICK_AGE_REQUEST),
+            ipc::Data::ClickAgeMs(Some(121))
+        ));
+    }
 
     fn unauthorized_count() -> usize {
         UNAUTHORIZED_CONNS.lock().unwrap().len()

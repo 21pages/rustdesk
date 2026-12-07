@@ -41,10 +41,8 @@ use std::sync::Arc;
 use std::{
     collections::HashMap,
     ops::{Deref, DerefMut},
-    sync::{
-        atomic::{AtomicI64, Ordering},
-        RwLock,
-    },
+    sync::{Mutex, RwLock},
+    time::{Duration, Instant},
 };
 
 /// Default maximum number of files allowed per transfer request.
@@ -175,7 +173,7 @@ lazy_static::lazy_static! {
     static ref CLIENTS: RwLock<HashMap<i32, Client>> = Default::default();
 }
 
-static CLICK_TIME: AtomicI64 = AtomicI64::new(0);
+static LAST_CLICK: Mutex<Option<Instant>> = Mutex::new(None);
 
 #[derive(Clone)]
 pub struct ConnectionManager<T: InvokeUiCM> {
@@ -353,13 +351,20 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
 #[cfg(not(any(target_os = "ios")))]
 pub fn check_click_time(id: i32) {
     if let Some(client) = CLIENTS.read().unwrap().get(&id) {
-        allow_err!(client.tx.send(Data::ClickTime(0)));
+        allow_err!(client.tx.send(Data::ClickTime(ipc::CLICK_AGE_REQUEST)));
     };
 }
 
-#[inline]
-pub fn get_click_time() -> i64 {
-    CLICK_TIME.load(Ordering::SeqCst)
+fn set_click_age(age_ms: Option<u64>) {
+    *LAST_CLICK.lock().unwrap() =
+        age_ms.and_then(|ms| Instant::now().checked_sub(Duration::from_millis(ms)));
+}
+
+pub fn get_click_age_ms() -> i64 {
+    LAST_CLICK
+        .lock()
+        .unwrap()
+        .map_or(i64::MAX, |t| t.elapsed().as_millis() as i64)
 }
 
 #[inline]
@@ -578,8 +583,11 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
                                     #[cfg(windows)]
                                     cm_inner_send(_id, data);
                                 }
+                                Data::ClickAgeMs(age) => set_click_age(age),
                                 Data::ClickTime(ms) => {
-                                    CLICK_TIME.store(ms, Ordering::SeqCst);
+                                    // A server from before ClickAgeMs returns a Unix timestamp.
+                                    let age = (ms != 0).then(|| hbb_common::get_time().saturating_sub(ms).max(0) as u64);
+                                    set_click_age(age);
                                 }
                                 Data::ChatMessage { text } => {
                                     self.cm.new_message(self.conn_id, text);

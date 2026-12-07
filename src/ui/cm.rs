@@ -114,8 +114,8 @@ impl SciterConnectionManager {
         crate::ui_cm_interface::check_click_time(id);
     }
 
-    fn get_click_time(&self) -> f64 {
-        crate::ui_cm_interface::get_click_time() as _
+    fn get_click_age_ms(&self) -> f64 {
+        crate::ui_cm_interface::get_click_age_ms() as _
     }
 
     fn switch_permission(&self, id: i32, name: String, enabled: bool) {
@@ -180,7 +180,7 @@ impl sciter::EventHandler for SciterConnectionManager {
     sciter::dispatch_script_call! {
         fn t(String);
         fn check_click_time(i32);
-        fn get_click_time();
+        fn get_click_age_ms();
         fn get_icon();
         fn close(i32);
         fn remove_disconnected_connection(i32);

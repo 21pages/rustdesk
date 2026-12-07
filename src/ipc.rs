@@ -103,6 +103,8 @@ use std::{
 
 // IPC actions here.
 pub const IPC_ACTION_CLOSE: &str = "close";
+// Older servers ignore the request value and reply with a Unix timestamp.
+pub(crate) const CLICK_AGE_REQUEST: i64 = -1;
 #[cfg(target_os = "windows")]
 const PORTABLE_SERVICE_IPC_HANDSHAKE_TIMEOUT_MS: u64 = 3_000;
 #[cfg(target_os = "windows")]
@@ -376,6 +378,7 @@ pub enum Data {
     },
     SystemInfo(Option<String>),
     ClickTime(i64),
+    ClickAgeMs(Option<u64>),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     MouseMoveTime(i64),
     Authorize,
@@ -881,9 +884,9 @@ async fn handle(data: Data, stream: &mut Connection) {
             );
             allow_err!(stream.send(&Data::SystemInfo(Some(info))).await);
         }
-        Data::ClickTime(_) => {
-            let t = crate::server::CLICK_TIME.load(Ordering::SeqCst);
-            allow_err!(stream.send(&Data::ClickTime(t)).await);
+        Data::ClickTime(request) => {
+            let reply = crate::server::click_time_response(request);
+            allow_err!(stream.send(&reply).await);
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         Data::MouseMoveTime(_) => {
