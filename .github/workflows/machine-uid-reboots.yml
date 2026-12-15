@@ -1,0 +1,27 @@
+name: MachineGuid reboot test
+on:
+  push:
+    branches: [machine-uid-reboot-ci]
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check VM support and test media availability
+        run: |
+          ls -l /dev/kvm
+          sudo python3 -c 'import fcntl,os; print("KVM API:",fcntl.ioctl(os.open("/dev/kvm",os.O_RDWR),0xae00))'
+          df -h / /mnt
+          curl --fail --silent --show-error --location --head --max-time 35 https://software-download.microsoft.com/download/pr/19044.1288.211006-0501.21h2_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso | grep -Ei '^HTTP|^Content-Length:'
+  windows-host:
+    runs-on: windows-2022
+    timeout-minutes: 3
+    steps:
+      - name: Check Windows guest support
+        run: |
+          Get-CimInstance Win32_Processor | Select-Object Name,VirtualizationFirmwareEnabled,SecondLevelAddressTranslationExtensions
+          Get-WindowsFeature Hyper-V | Select-Object Name,InstallState
+          Get-Command New-VM -ErrorAction SilentlyContinue | Select-Object Source
+          exit 0
