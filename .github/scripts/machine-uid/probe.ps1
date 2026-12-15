@@ -1,0 +1,88 @@
+$ErrorActionPreference = 'Stop'
+$port = New-Object System.IO.Ports.SerialPort 'COM1',115200,None,8,One
+$port.Open()
+function Report([string]$line) {
+    $port.WriteLine("RD $line")
+}
+$stage = 'initialize'
+try {
+    $exe = 'C:\Program Files\RustDesk\rustdesk.exe'
+    $data = 'C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk'
+    $state = 'C:\RebootTest'
+    $lastBoot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.Ticks
+    if (!(Test-Path $state)) {
+        Report "start build=$([Environment]::OSVersion.Version.Build)"
+        New-Item -Type Directory -Path $state | Out-Null
+        Copy-Item $PSCommandPath "$state\probe.ps1"
+        $stage = 'schedule'
+        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File $state\probe.ps1"
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+        Register-ScheduledTask -TaskName RebootTest -Action $action -Trigger $trigger -RunLevel Highest -User $env:USERNAME | Out-Null
+        $stage = 'install'
+        Report 'install'
+        Copy-Item "$PSScriptRoot\diagnostic.exe" "$state\diagnostic.exe"
+        Start-Process "$state\diagnostic.exe" -ArgumentList '--silent-install'
+        $round = 0
+    } else {
+        $round = [int](Get-Content "$state\round")
+        if ($lastBoot -le [long](Get-Content "$state\lastboot")) { throw 'no reboot' }
+    }
+    $stage = 'service'
+    for ($i = 0; $i -lt 90; $i++) {
+        if ((Get-Service RustDesk -ErrorAction SilentlyContinue).Status -eq 'Running') { break }
+        Start-Sleep 2
+    }
+    if ($i -ge 90) { throw 'service not started' }
+    $stage = 'identity'
+    Start-Sleep -Seconds 15
+    $id = ''
+    for ($i = 0; $i -lt 4; $i++) {
+        $output = & $exe --get-id | Out-String
+        $id = [regex]::Match($output,'(?m)^\s*([0-9]{6,16})\s*$').Groups[1].Value
+        if ($id) { break }
+        Start-Sleep 3
+    }
+    $compare = 'unknown'
+    if ($id) {
+        if ($round -eq 0) { Set-Content "$state\first" $id }
+        if (Test-Path "$state\first") {
+            $compare = if ($id -eq (Get-Content "$state\first")) { 'same' } else { 'changed' }
+        }
+    }
+    $stage = 'logs'
+    $paths = @($data, 'C:\Windows\System32\config\systemprofile\AppData\Roaming\RustDesk', "$env:APPDATA\RustDesk")
+    $logs = foreach ($root in $paths) {
+        foreach ($role in 'server','service') {
+            Get-ChildItem "$root\log\$role\*.log" -ErrorAction SilentlyContinue |
+                ForEach-Object { Get-Content -LiteralPath $_.FullName -ErrorAction SilentlyContinue }
+        }
+    }
+    function Count-Events([string]$pattern) { return @($logs | Where-Object { $_ -match $pattern }).Count }
+    $confirmed = (Test-Path "$data\config\RustDesk.toml") -and
+        (Select-String -Path "$data\config\RustDesk.toml" -Pattern '^key_confirmed\s*=\s*true' -Quiet)
+    $started = Count-Events '\[MachineGuid\] process start role=server'
+    $shutting = Count-Events '\[MachineGuid\] process start role=server .*session_ending=true'
+    $ok = Count-Events '\[MachineGuid\] read ok .*empty=false'
+    $failed = Count-Events '\[MachineGuid\] read failed'
+    $empty = Count-Events '\[MachineGuid\] read ok .*empty=true'
+    $fallback = Count-Events 'sent RegisterPk with uuid=public_key'
+    $conflict = Count-Events 'UUID_MISMATCH received'
+    $new = Count-Events 'ID is invalid, generating new one .*enc_id_present=true'
+    $bad = Count-Events 'replacing unreadable enc_id'
+    $replies = Count-Events 'Latency of .+:\s*[\d.]+ms'
+    Report "boot=$round id=$compare confirmed=$confirmed responses=$replies starts=$started whileEnding=$shutting"
+    Report "readsOK=$ok readFailures=$failed empty=$empty pkFallback=$fallback mismatch=$conflict regenerated=$new unreadable=$bad"
+    if ($round -ge 6) {
+        if (!$started -or !$ok -or !$replies -or $compare -eq 'unknown') { throw 'incomplete' }
+        Report 'COMPLETE'
+    } else {
+        $stage = 'restart'
+        Set-Content "$state\lastboot" $lastBoot
+        Set-Content "$state\round" ($round + 1)
+        shutdown.exe /r /t 0
+    }
+} catch {
+    Report "FAIL stage=$stage line=$($_.InvocationInfo.ScriptLineNumber) type=$($_.Exception.GetType().Name)"
+} finally {
+    $port.Close()
+}
