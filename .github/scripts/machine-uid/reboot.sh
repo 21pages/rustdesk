@@ -1,9 +1,9 @@
 set -euo pipefail
 base=$(dirname "$0")
-cp "$base/probe.ps1" tools/
+sed "s/REBOOTS/$REBOOTS/g" "$base/probe.ps1" >tools/probe.ps1
 genisoimage -quiet -J -r -V DIAGNOSTICS -o tools.iso tools
 mformat -C -i answer.img -f 1440 ::
-sed "s/GUESTPASSWORD/Aa9$(openssl rand -hex 16)/g" "$base/answer.xml" | mcopy -i answer.img - ::/Autounattend.xml
+sed "s/LOGONS/$((REBOOTS+3))/g;s/GUESTPASSWORD/Aa9$(openssl rand -hex 16)/g" "$base/answer.xml" | mcopy -i answer.img - ::/Autounattend.xml
 qemu-img create -q -f qcow2 guest.qcow2 48G
 touch serial.txt
 qemu-system-x86_64 -machine pc,accel=kvm -cpu host,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time \
@@ -16,7 +16,7 @@ qemu-system-x86_64 -machine pc,accel=kvm -cpu host,hv_relaxed,hv_vapic,hv_spinlo
   -monitor unix:qmon,server=on,wait=off &
 vm=$!
 trap 'kill "$vm" 2>/dev/null || true' EXIT
-for attempt in $(seq 1 340); do
+for attempt in $(seq 1 $((300+REBOOTS*18))); do
   sleep 5
   if grep -q '^RD ' serial.txt; then
     tr -d '\r' <serial.txt | grep -E '^RD [a-zA-Z0-9 =_-]+$' >metrics.txt
@@ -24,7 +24,7 @@ for attempt in $(seq 1 340); do
     lines=$(wc -l <metrics.txt)
     if grep -q '^RD FAIL' metrics.txt; then exit 1; fi
     if grep -q '^RD COMPLETE' metrics.txt; then
-      test "$(grep -c '^RD boot=' metrics.txt)" = 7
+      test "$(grep -c '^RD boot=' metrics.txt)" = "$((REBOOTS+1))"
       exit 0
     fi
   fi

@@ -7,7 +7,9 @@ permissions:
 jobs:
   reboot:
     runs-on: ubuntu-24.04
-    timeout-minutes: 33
+    timeout-minutes: 220
+    env:
+      REBOOTS: 120
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -29,5 +31,50 @@ jobs:
           mkdir tools
           curl -fsSL --retry 2 -o tools/diagnostic.exe https://github.com/21pages/rustdesk/releases/download/machine-uid-nightly/rustdesk-1.5.4-x86_64.exe
           echo '814d679af12689b8d5d4dd20c30d1364d51a8c47e8aee8196610666fa99d7cd6  tools/diagnostic.exe' | sha256sum -c -
-      - name: Install Windows 10 LTSC and restart the guest six times
-        run: bash .github/scripts/machine-uid/reboot.sh
+      - name: Start a single Windows 10 LTSC guest
+        run: |
+          bash .github/scripts/machine-uid/reboot.sh </dev/null >progress.log 2>&1 &
+          echo "$!" >test.pid
+      - name: Wait for installation and initial registration
+        timeout-minutes: 25
+        run: bash .github/scripts/machine-uid/checkpoint.sh 0
+      - name: Check reboots 1 to 10
+        timeout-minutes: 20
+        run: bash .github/scripts/machine-uid/checkpoint.sh 10
+      - name: Check reboots 11 to 20
+        timeout-minutes: 20
+        run: bash .github/scripts/machine-uid/checkpoint.sh 20
+      - name: Check reboots 21 to 30
+        timeout-minutes: 20
+        run: bash .github/scripts/machine-uid/checkpoint.sh 30
+      - name: Check reboots 31 to 40
+        timeout-minutes: 20
+        run: bash .github/scripts/machine-uid/checkpoint.sh 40
+      - name: Check reboots 41 to 50
+        timeout-minutes: 20
+        run: bash .github/scripts/machine-uid/checkpoint.sh 50
+      - name: Check reboots 51 to 60
+        timeout-minutes: 20
+        run: bash .github/scripts/machine-uid/checkpoint.sh 60
+      - name: Check reboots 61 to 70
+        timeout-minutes: 20
+        run: bash .github/scripts/machine-uid/checkpoint.sh 70
+      - name: Check reboots 71 to 80
+        timeout-minutes: 20
+        run: bash .github/scripts/machine-uid/checkpoint.sh 80
+      - name: Check reboots 81 to 90
+        timeout-minutes: 20
+        run: bash .github/scripts/machine-uid/checkpoint.sh 90
+      - name: Check reboots 91 to 100
+        timeout-minutes: 20
+        run: bash .github/scripts/machine-uid/checkpoint.sh 100
+      - name: Check reboots 101 to 110
+        timeout-minutes: 20
+        run: bash .github/scripts/machine-uid/checkpoint.sh 110
+      - name: Check reboots 111 to 120
+        timeout-minutes: 20
+        run: bash .github/scripts/machine-uid/checkpoint.sh 120
+      - name: Show diagnostic counters
+        if: always()
+        run: |
+          if test -f progress.log; then cat progress.log; fi

@@ -63,7 +63,7 @@
       </UserAccounts>
       <AutoLogon>
         <Password><Value>GUESTPASSWORD</Value><PlainText>true</PlainText></Password>
-        <Enabled>true</Enabled><Username>Tester</Username><LogonCount>9</LogonCount>
+        <Enabled>true</Enabled><Username>Tester</Username><LogonCount>LOGONS</LogonCount>
       </AutoLogon>
       <FirstLogonCommands>
         <SynchronousCommand wcm:action="add">

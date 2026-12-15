@@ -51,19 +51,22 @@ try {
     }
     $stage = 'logs'
     $paths = @($data, 'C:\Windows\System32\config\systemprofile\AppData\Roaming\RustDesk', "$env:APPDATA\RustDesk")
-    $logs = foreach ($root in $paths) {
+    [string[]]$logs = foreach ($root in $paths) {
         foreach ($role in 'server','service') {
             Get-ChildItem "$root\log\$role\*.log" -ErrorAction SilentlyContinue |
                 ForEach-Object { Get-Content -LiteralPath $_.FullName -ErrorAction SilentlyContinue }
         }
     }
-    function Count-Events([string]$pattern) { return @($logs | Where-Object { $_ -match $pattern }).Count }
+    function Count-Events([string]$pattern) { return @($logs -match $pattern).Count }
     $confirmed = (Test-Path "$data\config\RustDesk.toml") -and
         (Select-String -Path "$data\config\RustDesk.toml" -Pattern '^key_confirmed\s*=\s*true' -Quiet)
     $started = Count-Events '\[MachineGuid\] process start role=server'
     $shutting = Count-Events '\[MachineGuid\] process start role=server .*session_ending=true'
     $ok = Count-Events '\[MachineGuid\] read ok .*empty=false'
     $failed = Count-Events '\[MachineGuid\] read failed'
+    $endingOK = Count-Events '\[MachineGuid\] read ok .*session_ending=true empty=false'
+    $endingFailures = Count-Events '\[MachineGuid\] read failed .*session_ending=true'
+    $error19 = Count-Events '\[MachineGuid\] read failed .*os_error=Some\(19\)'
     $empty = Count-Events '\[MachineGuid\] read ok .*empty=true'
     $fallback = Count-Events 'sent RegisterPk with uuid=public_key'
     $conflict = Count-Events 'UUID_MISMATCH received'
@@ -72,7 +75,8 @@ try {
     $replies = Count-Events 'Latency of .+:\s*[\d.]+ms'
     Report "boot=$round id=$compare confirmed=$confirmed responses=$replies starts=$started whileEnding=$shutting"
     Report "readsOK=$ok readFailures=$failed empty=$empty pkFallback=$fallback mismatch=$conflict regenerated=$new unreadable=$bad"
-    if ($round -ge 6) {
+    Report "endingOK=$endingOK endingFailures=$endingFailures error19=$error19"
+    if ($round -ge REBOOTS) {
         if (!$started -or !$ok -or !$replies -or $compare -eq 'unknown') { throw 'incomplete' }
         Report 'COMPLETE'
     } else {
