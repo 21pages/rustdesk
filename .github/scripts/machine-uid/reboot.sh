@@ -19,7 +19,8 @@ trap 'kill "$vm" 2>/dev/null || true' EXIT
 for attempt in $(seq 1 $((300+REBOOTS*18))); do
   sleep 5
   if grep -q '^RD ' serial.txt; then
-    tr -d '\r' <serial.txt | grep -E '^RD [a-zA-Z0-9 =_-]+$' >metrics.txt
+    # QEMU may still be writing the last line. Only advance the cursor past its newline.
+    perl -ne 'print "$1\n" if /\A(RD [a-zA-Z0-9 =_-]+)\r?\n\z/' serial.txt >metrics.txt
     tail -n "+$((${lines:-0}+1))" metrics.txt
     lines=$(wc -l <metrics.txt)
     if grep -q '^RD FAIL' metrics.txt; then exit 1; fi

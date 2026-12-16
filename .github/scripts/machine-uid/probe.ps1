@@ -99,6 +99,7 @@ try {
         Set-Content "$state\lastboot" $lastBoot
         Set-Content "$state\round" ($round + 1)
         shutdown.exe /r /t 0
+        if ($LASTEXITCODE -ne 0) { throw 'restart request failed' }
     }
 } catch {
     Report "FAIL stage=$stage line=$($_.InvocationInfo.ScriptLineNumber) type=$($_.Exception.GetType().Name)"

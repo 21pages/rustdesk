@@ -7,13 +7,12 @@ on:
       - .github/scripts/machine-uid/service.ps1
 permissions:
   contents: read
+  actions: read
 jobs:
   windows:
+    if: "${{ !contains(github.event.head_commit.message, '[reuse-client-49758144880]') }}"
     runs-on: windows-2022
     timeout-minutes: 125
-    permissions:
-      contents: read
-      actions: read
     outputs:
       sha256: ${{ steps.pack.outputs.sha256 }}
     env:
@@ -151,6 +150,7 @@ jobs:
 
   reboot:
     needs: windows
+    if: ${{ !cancelled() && (needs.windows.result == 'success' || needs.windows.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 220
     env:
@@ -168,14 +168,16 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils acl genisoimage mtools tesseract-ocr tesseract-ocr-eng > /dev/null
           sudo setfacl -m u:"$(whoami)":rw /dev/kvm
-      - name: Download client built in this run
+      - name: Download the tested Windows client
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.windows.result == 'skipped' && '49758144880' || github.run_id }}
           name: machine-uid-client
           path: tools
       - name: Verify Microsoft evaluation media and diagnostic client
         env:
-          SHA256: ${{ needs.windows.outputs.sha256 }}
+          SHA256: ${{ needs.windows.result == 'skipped' && '0ef82809a55d9e4289f293c4487afe8bb9543a295f36e82516382dfa20c9090e' || needs.windows.outputs.sha256 }}
         run: |
           set -euo pipefail
           curl -fsSL --retry 2 -o windows.iso https://software-download.microsoft.com/download/pr/19044.1288.211006-0501.21h2_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso

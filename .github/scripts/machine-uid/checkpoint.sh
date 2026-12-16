@@ -6,7 +6,7 @@ while true; do
       test "$(grep -c '^RD boot=' progress.log)" = "$((REBOOTS+1))"
       break
     fi
-  elif grep -A2 "^RD boot=$target " progress.log | grep -q '^RD endingOK='; then
+  elif grep '^RD ' progress.log | grep -A2 "^RD boot=$target " | grep -q '^RD endingOK='; then
     break
   fi
   if grep -q '^RD FAIL' progress.log || ! kill -0 "$(cat test.pid)" 2>/dev/null; then
@@ -15,4 +15,4 @@ while true; do
   fi
   sleep 5
 done
-grep -A2 "^RD boot=$target " progress.log
+grep '^RD ' progress.log | grep -A2 "^RD boot=$target "
