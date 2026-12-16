@@ -32,7 +32,7 @@ for attempt in $(seq 1 $((300+REBOOTS*18))); do
   kill -0 "$vm"
   if (( attempt % 12 == 0 )); then
     echo "VM elapsed $((attempt*5))s, disk usage $(du -h guest.qcow2 | cut -f1)"
-    if ! grep -q '^RD ' serial.txt; then
+    if ! grep -q '^RD ' serial.txt || [[ ${last_lines:-0} == "${lines:-0}" ]]; then
       python3 - <<'PY'
 import socket, time
 with socket.socket(socket.AF_UNIX) as s:
@@ -40,8 +40,9 @@ with socket.socket(socket.AF_UNIX) as s:
     s.sendall(b"screendump screen.ppm\n")
     time.sleep(1)
 PY
-      tesseract screen.ppm stdout 2>/dev/null | grep -ioE 'Getting [a-z ]+|[0-9]{1,3}%|Windows Setup|Install now|Just a moment|Restarting|Select the operating system|Next|Please wait|could not|error|Press any key|Choose your|Welcome|Preparing|Region|license terms|Sign in|account|Windows Boot Manager|language to install|installing Windows|answer file' | sort -u || true
+      tesseract screen.ppm stdout 2>/dev/null | grep -ioE 'Getting [a-z ]+|[0-9]{1,3}%|Windows Setup|Install now|Just a moment|Restarting|Select the operating system|Next|Please wait|could not|error|Press any key|Choose your|Welcome|Preparing|Region|license terms|Sign in|account|Windows Boot Manager|language to install|installing Windows|answer file|Working on updates|Restart anyway|Automatic Repair|Shutting down|Lock screen|Password|Recycle Bin' | sort -u || true
     fi
+    last_lines=${lines:-0}
   fi
 done
 echo 'VM test timed out'

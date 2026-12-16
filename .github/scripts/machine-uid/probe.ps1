@@ -28,12 +28,14 @@ try {
         if ($lastBoot -le [long](Get-Content "$state\lastboot")) { throw 'no reboot' }
     }
     $stage = 'service'
+    Report "probe=$round stage=service"
     for ($i = 0; $i -lt 90; $i++) {
         if ((Get-Service RustDesk -ErrorAction SilentlyContinue).Status -eq 'Running') { break }
         Start-Sleep 2
     }
     if ($i -ge 90) { throw 'service not started' }
     $stage = 'identity'
+    Report "probe=$round stage=identity"
     Start-Sleep -Seconds 15
     $id = ''
     for ($i = 0; $i -lt 4; $i++) {
@@ -50,6 +52,7 @@ try {
         }
     }
     $stage = 'logs'
+    Report "probe=$round stage=logs"
     $paths = @($data, 'C:\Windows\System32\config\systemprofile\AppData\Roaming\RustDesk', "$env:APPDATA\RustDesk")
     [string[]]$logs = foreach ($root in $paths) {
         foreach ($role in 'server','service') {
@@ -98,7 +101,7 @@ try {
         $stage = 'restart'
         Set-Content "$state\lastboot" $lastBoot
         Set-Content "$state\round" ($round + 1)
-        shutdown.exe /r /t 0
+        shutdown.exe /r /f /t 0
         if ($LASTEXITCODE -ne 0) { throw 'restart request failed' }
     }
 } catch {
