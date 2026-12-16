@@ -57,12 +57,23 @@ try {
                 ForEach-Object { Get-Content -LiteralPath $_.FullName -ErrorAction SilentlyContinue }
         }
     }
+    # Server logs rotate during long runs. Compare timestamped lines with the last sample.
+    $history = "$state\previous-events.txt"
+    $previous = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    if (Test-Path $history) {
+        foreach ($line in [System.IO.File]::ReadAllLines($history)) { [void]$previous.Add($line) }
+    }
+    [string[]]$current = @($logs -match '\[MachineGuid\]|UUID_MISMATCH received|Latency of ')
+    [System.IO.File]::WriteAllLines($history, $current)
+    $logs = @($current | Where-Object { !$previous.Contains($_) })
     function Count-Events([string]$pattern) { return @($logs -match $pattern).Count }
     $confirmed = (Test-Path "$data\config\RustDesk.toml") -and
         (Select-String -Path "$data\config\RustDesk.toml" -Pattern '^key_confirmed\s*=\s*true' -Quiet)
     $started = Count-Events '\[MachineGuid\] process start role=server'
     $shutting = Count-Events '\[MachineGuid\] process start role=server .*session_ending=true'
     $ok = Count-Events '\[MachineGuid\] read ok .*empty=false'
+    $primed = Count-Events '\[MachineGuid\] read ok .*empty=false caller=server_start'
+    $blocked = Count-Events '\[MachineGuid\] skipping server startup during session shutdown after failed reads'
     $failed = Count-Events '\[MachineGuid\] read failed'
     $endingOK = Count-Events '\[MachineGuid\] read ok .*session_ending=true empty=false'
     $endingFailures = Count-Events '\[MachineGuid\] read failed .*session_ending=true'
@@ -75,9 +86,9 @@ try {
     $replies = Count-Events 'Latency of .+:\s*[\d.]+ms'
     Report "boot=$round id=$compare confirmed=$confirmed responses=$replies starts=$started whileEnding=$shutting"
     Report "readsOK=$ok readFailures=$failed empty=$empty pkFallback=$fallback mismatch=$conflict regenerated=$new unreadable=$bad"
-    Report "endingOK=$endingOK endingFailures=$endingFailures error19=$error19"
+    Report "endingOK=$endingOK endingFailures=$endingFailures error19=$error19 primed=$primed blocked=$blocked"
+    if ($round -eq 0 -and ($compare -ne 'same' -or !$primed)) { throw 'missing baseline' }
     if ($round -ge REBOOTS) {
-        if (!$started -or !$ok -or !$replies -or $compare -eq 'unknown') { throw 'incomplete' }
         Report 'COMPLETE'
     } else {
         $stage = 'restart'

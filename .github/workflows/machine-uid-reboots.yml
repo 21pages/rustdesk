@@ -5,7 +5,149 @@ on:
 permissions:
   contents: read
 jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 125
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    env:
+      FLUTTER_VERSION: "3.24.5"
+      VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+      VCPKG_CMAKE_VERSION: "4.3.0"
+      VCPKG_BINARY_SOURCES: clear
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+          ref: c2d88e6a3e58200b4962493b8330adb99c653953
+      - name: Verify the client and common library revisions
+        shell: bash
+        run: |
+          git log -1 --oneline
+          git submodule status libs/hbb_common
+          test "$(git rev-parse HEAD)" = c2d88e6a3e58200b4962493b8330adb99c653953
+          test "$(git -C libs/hbb_common rev-parse HEAD)" = 51d7cb021d7f85caa328cc53dd60b39360d82114
+
+      # The Windows-only fix has no FFI changes since the last diagnostic build.
+      - name: Restore the generated bridge
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49446151170
+          name: bridge-artifact
+      - name: Install LLVM and Clang
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
+        with:
+          version: "15.0.6"
+
+      - name: Ensure unzip is available for Flutter
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null; then
+            choco install unzip --yes --no-progress
+            echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Install flutter
+        id: flutter
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225  # v2.12.0; https://github.com/subosito/flutter-action/issues/277
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
+      - name: Replace engine with rustdesk custom flutter engine
+        run: |
+          flutter doctor -v
+          flutter precache --windows
+          Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
+          # The `main` release is re-uploaded in place: a new engine needs its hash here.
+          if ((Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') { throw 'windows-x64-release.zip: SHA-256 mismatch' }
+          Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
+          mv -Force windows-x64-release/*  C:/hostedtoolcache/windows/flutter/stable-${{ env.FLUTTER_VERSION }}-x64/bin/cache/artifacts/engine/windows-x64-release/
+
+      - name: Patch flutter
+        shell: bash
+        run: |
+          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff $(dirname $(dirname $(which flutter)))
+          cd $(dirname $(dirname $(which flutter)))
+          if [[ "3.24.5" == ${{env.FLUTTER_VERSION}} ]]; then
+            git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
+          fi
+
+      - name: Get Flutter packages (lockfile enforced)
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: "1.75"
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+      - name: Install Windows dependencies
+        shell: bash
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        run: "$VCPKG_ROOT/vcpkg install --triplet x64-windows-static --x-install-root=$VCPKG_ROOT/installed"
+
+      - name: Build the Windows x64 client
+        run: |
+          python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+          if ($LASTEXITCODE -ne 0) { throw 'Client build failed' }
+          Move-Item ./flutter/build/windows/x64/runner/Release ./rustdesk
+          $resource = Get-ChildItem ./flutter/build/windows/x64 -Recurse -Filter Runner.res | Select-Object -First 1
+          if ($resource) { Copy-Item $resource.FullName ./libs/portable/Runner.res }
+
+      - name: Run MachineGuid startup tests on Windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          features=$(python3 ./build.py --portable --flutter --skip-portable-pack --hwcodec --vram --print-features)
+          cargo test --locked --release --lib --features "$features" windows_machine_uid::tests:: | tee startup-tests.log
+          grep -q 'test result: ok. 3 passed' startup-tests.log
+
+      - name: Restore the x64 window helper
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49446151170
+          name: topmostwindow-artifacts-x64
+          path: rustdesk
+
+      - name: Pack unsigned client for the disposable guest
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -i '/dpiAware/d' res/manifest.xml
+          pushd libs/portable
+          pip3 install -r requirements.txt
+          python3 ./generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/rustdesk.exe
+          popd
+          mv target/release/rustdesk-portable-packer.exe diagnostic.exe
+          echo "sha256=$(sha256sum diagnostic.exe | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Transfer the tested client to the reboot job
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: machine-uid-client
+          path: diagnostic.exe
+          retention-days: 3
+          if-no-files-found: error
+
   reboot:
+    needs: windows
     runs-on: ubuntu-24.04
     timeout-minutes: 220
     env:
@@ -23,14 +165,19 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils acl genisoimage mtools tesseract-ocr tesseract-ocr-eng > /dev/null
           sudo setfacl -m u:"$(whoami)":rw /dev/kvm
+      - name: Download client built in this run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: machine-uid-client
+          path: tools
       - name: Verify Microsoft evaluation media and diagnostic client
+        env:
+          SHA256: ${{ needs.windows.outputs.sha256 }}
         run: |
           set -euo pipefail
           curl -fsSL --retry 2 -o windows.iso https://software-download.microsoft.com/download/pr/19044.1288.211006-0501.21h2_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso
           echo 'e4ab2e3535be5748252a8d5d57539a6e59be8d6726345ee10e7afd2cb89fefb5  windows.iso' | sha256sum -c -
-          mkdir tools
-          curl -fsSL --retry 2 -o tools/diagnostic.exe https://github.com/21pages/rustdesk/releases/download/machine-uid-nightly/rustdesk-1.5.4-x86_64.exe
-          echo '814d679af12689b8d5d4dd20c30d1364d51a8c47e8aee8196610666fa99d7cd6  tools/diagnostic.exe' | sha256sum -c -
+          echo "$SHA256  tools/diagnostic.exe" | sha256sum -c -
       - name: Start a single Windows 10 LTSC guest
         run: |
           bash .github/scripts/machine-uid/reboot.sh </dev/null >progress.log 2>&1 &
@@ -74,6 +221,8 @@ jobs:
       - name: Check reboots 111 to 120
         timeout-minutes: 20
         run: bash .github/scripts/machine-uid/checkpoint.sh 120
+      - name: Verify every sample against the initial ID and registration
+        run: python3 .github/scripts/machine-uid/check.py progress.log "$REBOOTS"
       - name: Show diagnostic counters
         if: always()
         run: |
