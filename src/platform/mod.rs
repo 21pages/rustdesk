@@ -8,6 +8,9 @@ pub use windows::*;
 #[cfg(windows)]
 pub mod windows;
 
+#[cfg(any(windows, test))]
+pub(crate) mod windows_machine_uid;
+
 #[cfg(windows)]
 pub mod win_device;
 
