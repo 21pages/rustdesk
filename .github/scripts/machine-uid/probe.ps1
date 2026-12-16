@@ -89,6 +89,10 @@ try {
     Report "endingOK=$endingOK endingFailures=$endingFailures error19=$error19 primed=$primed blocked=$blocked"
     if ($round -eq 0 -and ($compare -ne 'same' -or !$primed)) { throw 'missing baseline' }
     if ($round -ge REBOOTS) {
+        if (Test-Path "$PSScriptRoot\service.ps1") {
+            $stage = 'service-test'
+            . "$PSScriptRoot\service.ps1"
+        }
         Report 'COMPLETE'
     } else {
         $stage = 'restart'

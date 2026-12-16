@@ -2,6 +2,9 @@ name: MachineGuid reboot test
 on:
   push:
     branches: [machine-uid-reboot-ci]
+    paths-ignore:
+      - .github/workflows/machine-uid-service.yml
+      - .github/scripts/machine-uid/service.ps1
 permissions:
   contents: read
 jobs:

@@ -12,7 +12,7 @@ qemu-system-x86_64 -machine pc,accel=kvm -cpu host,hv_relaxed,hv_vapic,hv_spinlo
   -drive file=windows.iso,media=cdrom,if=ide,index=2,readonly=on \
   -drive file=tools.iso,media=cdrom,if=ide,index=3,readonly=on \
   -drive file=answer.img,format=raw,if=floppy \
-  -nic user,model=e1000e,ipv6=off -serial file:serial.txt \
+  -nic "user,model=e1000e,ipv6=off${GUEST_MAC:+,mac=$GUEST_MAC}" -serial file:serial.txt \
   -monitor unix:qmon,server=on,wait=off &
 vm=$!
 trap 'kill "$vm" 2>/dev/null || true' EXIT
