@@ -834,5 +834,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enable Unicode input", "Omogući Unicode unos"),
         ("unicode-input-tip", "Hvatanje Unicode teksta koji šalju alati poput KeePassXC Auto-Type. Potreban je izvor unosa 1."),
         ("Remote terminal access requires an active desktop session", "Za udaljeni pristup terminalu potrebna je aktivna sesija radne površine"),
+        ("IP blacklist", ""),
+        ("ip_blacklist_tip", ""),
     ].iter().cloned().collect();
 }

@@ -834,5 +834,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enable Unicode input", "Activer la saisie Unicode"),
         ("unicode-input-tip", "Capturer le texte Unicode envoyé par des outils tels que KeePassXC Auto-Type. Nécessite la source d'entrée 1."),
         ("Remote terminal access requires an active desktop session", "L’accès à distance au terminal nécessite une session de bureau active"),
+        ("IP blacklist", "Liste de blocage IP"),
+        ("ip_blacklist_tip", "Les IP et sous-réseaux CIDR bloqués sont refusés même s'ils figurent dans la liste blanche."),
     ].iter().cloned().collect();
 }
