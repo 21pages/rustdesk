@@ -397,7 +397,7 @@ pub fn core_main() -> Option<CoreMainAction> {
             return None;
         } else if args[0] == "--server" {
             #[cfg(windows)]
-            if !crate::platform::windows_machine_uid::prepare_server_start() {
+            if !crate::platform::windows::prepare_server_start() {
                 return None;
             }
             log::info!("start --server with user {}", crate::username());
