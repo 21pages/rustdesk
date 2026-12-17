@@ -815,6 +815,25 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
     Ok(())
 }
 
+pub(crate) fn prepare_server_start() -> bool {
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if hbb_common::try_cache_machine_uid() {
+            return true;
+        }
+    }
+    // During shutdown, the fallback key can make a valid encrypted ID look unreadable.
+    if unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 } {
+        log::warn!(
+            "[MachineGuid] skipping server startup during session shutdown after failed reads"
+        );
+        return false;
+    }
+    true
+}
+
 async fn launch_server(session_id: DWORD, close_first: bool) -> ResultType<HANDLE> {
     if close_first {
         // in case started some elsewhere
