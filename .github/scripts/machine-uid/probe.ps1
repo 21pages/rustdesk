@@ -6,7 +6,6 @@ function Report([string]$line) {
 }
 $stage = 'initialize'
 try {
-    $exe = 'C:\Program Files\RustDesk\rustdesk.exe'
     $data = 'C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk'
     $state = 'C:\RebootTest'
     $bootTime = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
@@ -38,19 +37,12 @@ try {
     $stage = 'identity'
     Report "probe=$round stage=identity"
     Start-Sleep -Seconds 15
-    $id = ''
-    for ($i = 0; $i -lt 4; $i++) {
-        $output = & $exe --get-id | Out-String
-        $id = [regex]::Match($output,'(?m)^\s*([0-9]{6,16})\s*$').Groups[1].Value
-        if ($id) { break }
-        Start-Sleep 3
-    }
+    # Avoid launching an extra client during the shutdown experiment.
+    $stored = Select-String -Path "$data\config\RustDesk.toml" -Pattern '^enc_id\s*=' -ErrorAction SilentlyContinue | Select-Object -First 1
     $compare = 'unknown'
-    if ($id) {
-        if ($round -eq 0) { Set-Content "$state\first" $id }
-        if (Test-Path "$state\first") {
-            $compare = if ($id -eq (Get-Content "$state\first")) { 'same' } else { 'changed' }
-        }
+    if ($stored) {
+        if ($round -eq 0) { Set-Content "$state\first" $stored.Line }
+        $compare = if ($stored.Line -ceq (Get-Content "$state\first")) { 'same' } else { 'changed' }
     }
     $stage = 'logs'
     Report "probe=$round stage=logs"
@@ -67,7 +59,7 @@ try {
     if (Test-Path $history) {
         foreach ($line in [System.IO.File]::ReadAllLines($history)) { [void]$previous.Add($line) }
     }
-    [string[]]$current = @($logs -match '\[MachineGuid\]|UUID_MISMATCH received|Latency of ')
+    [string[]]$current = @($logs -match '\[MachineGuid\]|UUID_MISMATCH received|Latency of |Got service control event: Shutdown|close received')
     [System.IO.File]::WriteAllLines($history, $current)
     $logs = @($current | Where-Object { !$previous.Contains($_) })
     function Count-Events([string]$pattern) { return @($logs -match $pattern).Count }
@@ -77,7 +69,7 @@ try {
     $shutting = Count-Events '\[MachineGuid\] process start role=server .*session_ending=true'
     $ok = Count-Events '\[MachineGuid\] read ok .*empty=false'
     $primed = Count-Events '\[MachineGuid\] read ok .*empty=false caller=server_start'
-    $blocked = Count-Events '\[MachineGuid\] skipping server startup during session shutdown after failed reads'
+    $blocked = Count-Events '\[MachineGuid\] skipping server startup'
     $failed = Count-Events '\[MachineGuid\] read failed'
     $endingOK = Count-Events '\[MachineGuid\] read ok .*session_ending=true empty=false'
     $endingFailures = Count-Events '\[MachineGuid\] read failed .*session_ending=true'
@@ -88,17 +80,13 @@ try {
     $new = Count-Events 'ID is invalid, generating new one .*enc_id_present=true'
     $bad = Count-Events 'replacing unreadable enc_id'
     $replies = Count-Events 'Latency of .+:\s*[\d.]+ms'
-    Report "boot=$round id=$compare confirmed=$confirmed responses=$replies starts=$started whileEnding=$shutting"
+    Report "boot=$round encId=$compare confirmed=$confirmed responses=$replies starts=$started whileEnding=$shutting"
     Report "readsOK=$ok readFailures=$failed empty=$empty pkFallback=$fallback mismatch=$conflict regenerated=$new unreadable=$bad"
     Report "endingOK=$endingOK endingFailures=$endingFailures error19=$error19 primed=$primed blocked=$blocked"
-    $shutdown = Count-Events '\[MachineGuid\] watch shutdown detected'
-    $failures = Count-Events '\[MachineGuid\] watch read failed'
-    $endingErrors = Count-Events 'watch read failed .*session_ending=true'
-    $threadFailures = Count-Events '\[MachineGuid\] watch thread failed'
-    $duplicate = @($logs -match 'watch (shutdown detected|read failed) pid=' |
-        Group-Object { [regex]::Match($_, 'watch .+? pid=\d+').Value } |
-        Where-Object { $_.Count -gt 1 }).Count
-    Report "watch=$round shutdown=$shutdown failures=$failures duringShutdown=$endingErrors duplicate=$duplicate threadFailures=$threadFailures"
+    $shutdown = Count-Events 'Got service control event: Shutdown'
+    $closed = Count-Events 'close received'
+    $guard = Count-Events 'skipping server startup after ERROR_WRITE_PROTECT'
+    Report "service=$round shutdown=$shutdown close=$closed blocked19=$guard"
     # Keep the guest's UTC timestamps. Serial output arrives only after the next boot.
     Report "clock=$round event=boot at=$($bootTime.ToString('yyyyMMddHHmmssffffff'))"
     if ($round -gt 0) {
@@ -109,6 +97,12 @@ try {
         }
     }
     foreach ($line in ($logs | Sort-Object)) {
+        if ($line -match '^\[([0-9-]+ [0-9:.]+) .*?(Got service control event: Shutdown|close received)') {
+            $at = $Matches[1] -replace '\D',''
+            $event = if ($line -match 'close received') { 'close' } else { 'shutdown' }
+            Report "timeline=$round at=$at event=$event"
+            continue
+        }
         if ($line -notmatch '^\[([0-9-]+ [0-9:.]+) .*?\[MachineGuid\] (.+)$') { continue }
         $at = $Matches[1] -replace '\D',''
         $msg = $Matches[2]
@@ -117,24 +111,58 @@ try {
             Report "$prefix event=start role=$($Matches[1]) pid=$($Matches[2]) session=$($Matches[3]) uptime=$($Matches[4]) ending=$($Matches[5])"
         } elseif ($msg -match '^server restarted service_pid=(\d+) server_pid=(\d+) session=(\d+)') {
             Report "$prefix event=launch parent=$($Matches[1]) pid=$($Matches[2]) session=$($Matches[3])"
-        } elseif ($msg -match '^watch state pid=(\d+) uptime_ms=(\d+) session_ending=(true|false)') {
-            Report "$prefix event=state pid=$($Matches[1]) uptime=$($Matches[2]) ending=$($Matches[3])"
-        } elseif ($msg -match '^watch shutdown detected pid=(\d+)') {
-            Report "$prefix event=shutdown pid=$($Matches[1]) ending=true"
-        } elseif ($msg -match '^watch read failed pid=(\d+) session_ending=(true|false) after=(true|false)') {
-            $child,$ending,$after = $Matches[1],$Matches[2],$Matches[3]
-            $err = if ($msg -match 'os error (\d+)') { $Matches[1] } elseif ($msg -match 'empty=true') { 'empty' } else { 'other' }
-            Report "$prefix event=failed pid=$child ending=$ending after=$after error=$err"
         } elseif ($msg -match '^read (ok|failed) pid=(\d+) uptime_ms=(\d+) session_ending=(true|false).*caller=server_start') {
             Report "$prefix event=initial result=$($Matches[1]) pid=$($Matches[2]) uptime=$($Matches[3]) ending=$($Matches[4])"
         }
     }
     if ($round -eq 0 -and ($compare -ne 'same' -or !$primed)) { throw 'missing baseline' }
     if ($round -ge REBOOTS) {
-        if (Test-Path "$PSScriptRoot\service.ps1") {
-            $stage = 'service-test'
-            . "$PSScriptRoot\service.ps1"
+        # Do not mix injected failures with any real shutdown or reboot counts.
+        $stage = 'fault'
+        Report "probe=$round stage=fault"
+        $conf = "$data\config\RustDesk.toml"
+        $marker = "$state\inject19"
+        $servicePid = (Get-CimInstance Win32_Service -Filter "Name='RustDesk' AND State='Running'").ProcessId
+        function Get-Servers {
+            Get-CimInstance Win32_Process -Filter "Name='rustdesk.exe' AND ParentProcessId=$servicePid" |
+                Where-Object { $_.CommandLine -match '\s--server\s*$' }
         }
+        function Get-ServerEvents {
+            foreach ($root in $paths) {
+                Get-ChildItem "$root\log\server\*.log" -ErrorAction SilentlyContinue |
+                    ForEach-Object { Get-Content -LiteralPath $_.FullName -ErrorAction SilentlyContinue }
+            }
+        }
+        $old = @(Get-Servers)
+        if (!$servicePid -or $old.Count -ne 1 -or $compare -ne 'same') { throw 'missing baseline server' }
+        $hash = (Get-FileHash $conf).Hash
+        $baseline = @(Get-ServerEvents)
+        $blocked = $false
+        try {
+            New-Item -ItemType File -Path $marker | Out-Null
+            $result = Invoke-CimMethod -InputObject $old[0] -MethodName Terminate -Arguments @{Reason=[uint32]0}
+            if ($result.ReturnValue -ne 0) { throw 'could not end guest test process' }
+            $stage = 'fault-guard'
+            for ($i = 0; $i -lt 30; $i++) {
+                Start-Sleep -Milliseconds 300
+                $delta = @(Get-ServerEvents | Where-Object { $baseline -cnotcontains $_ })
+                $hits = @($delta -match 'skipping server startup after ERROR_WRITE_PROTECT').Count
+                $failed19 = @($delta -match 'read failed .*session_ending=false caller=server_start os_error=Some\(19\)').Count
+                $blocked = $hits -gt 0 -and $failed19 -gt 0
+                if ($blocked) { break }
+            }
+            $unchanged = (Get-FileHash $conf).Hash -eq $hash
+            $continued = @($delta -match 'start --server with user|replacing unreadable enc_id|sent RegisterPk with uuid=public_key').Count
+        } finally {
+            Remove-Item $marker -ErrorAction SilentlyContinue
+        }
+        $stage = 'fault-recovery'
+        Start-Sleep -Seconds 6
+        $replacement = @(Get-Servers)
+        $recovered = $replacement.Count -eq 1 -and $replacement[0].ProcessId -ne $old[0].ProcessId
+        $sameId = (Select-String -Path $conf -Pattern '^enc_id\s*=' | Select-Object -First 1).Line -ceq (Get-Content "$state\first")
+        Report "fault hits=$hits failed19FlagZero=$failed19 blocked=$blocked continued=$continued unchanged=$unchanged sameId=$sameId recovered=$recovered"
+        if (!$blocked -or $continued -or !$unchanged -or !$sameId -or !$recovered) { throw 'fault test failed' }
         Report 'COMPLETE'
     } else {
         $stage = 'restart'

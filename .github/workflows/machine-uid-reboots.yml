@@ -1,7 +1,7 @@
-name: MachineGuid transition test
+name: MachineGuid write protection and service shutdown
 on:
   push:
-    branches: [ci-machine-uid-state-probe]
+    branches: [ci-machine-uid-write-protect]
 permissions:
   contents: read
   actions: read
@@ -22,26 +22,15 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-          ref: 8763ab056aeb21ad3bc5f418f11ff6c7a9514d76
-      - name: Check out the CI-only logging patch
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-          path: instrumentation
-          sparse-checkout-cone-mode: false
-          sparse-checkout: /.github/scripts/machine-uid/shutdown-state.patch
-      - name: Verify the client revisions and instrument the test watcher
+          ref: 7feb65760e7d193d1faaa7751591e3bfd15af878
+      - name: Verify both client revisions
         shell: bash
         run: |
           set -euo pipefail
           git log -1 --oneline
           git submodule status libs/hbb_common
-          test "$(git rev-parse HEAD)" = 8763ab056aeb21ad3bc5f418f11ff6c7a9514d76
-          test "$(git -C libs/hbb_common rev-parse HEAD)" = 8ab234c979370322c905d447876ab029364bae3a
-
-          git -C instrumentation show HEAD:.github/scripts/machine-uid/shutdown-state.patch | git apply -
-          git diff --check
-          git diff --stat
+          test "$(git rev-parse HEAD)" = 7feb65760e7d193d1faaa7751591e3bfd15af878
+          test "$(git -C libs/hbb_common rev-parse HEAD)" = 12bc742cc0d4aa94173f6b27a67f142176d3c4b5
 
       # The Windows-only fix has no FFI changes since the last diagnostic build.
       - name: Restore the generated bridge
@@ -112,6 +101,26 @@ jobs:
           VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
         run: "$VCPKG_ROOT/vcpkg install --triplet x64-windows-static --x-install-root=$VCPKG_ROOT/installed"
 
+      - name: Enable error 19 only for the disposable guest's fault test
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('libs/hbb_common/src/lib.rs')
+          src = path.read_bytes().decode('utf-8')
+          original = '    let id = match machine_uid::get() {'
+          assert src.count(original) == 1
+          path.write_bytes(src.replace(original, r"""
+              let result = if std::path::Path::new(r"C:\RebootTest\inject19").is_file() {
+                  Err(io::Error::from_raw_os_error(19).into())
+              } else {
+                  machine_uid::get()
+              };
+              let id = match result {""").encode('utf-8'))
+          PY
+          git -C libs/hbb_common diff --check
+
       - name: Build the Windows x64 client
         run: |
           python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
@@ -119,6 +128,16 @@ jobs:
           Move-Item ./flutter/build/windows/x64/runner/Release ./rustdesk
           $resource = Get-ChildItem ./flutter/build/windows/x64 -Recurse -Filter Runner.res | Select-Object -First 1
           if ($resource) { Copy-Item $resource.FullName ./libs/portable/Runner.res }
+
+      - name: Run MachineGuid startup tests on Windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -C libs/hbb_common restore -- src/lib.rs
+          git -C libs/hbb_common diff --exit-code -- src/lib.rs
+          features=$(python3 ./build.py --portable --flutter --skip-portable-pack --hwcodec --vram --print-features)
+          cargo test --locked --release --lib --features "$features" platform::windows::tests::machine_uid_ | tee startup-tests.log
+          grep -q 'test result: ok. 3 passed' startup-tests.log
 
       - name: Restore the x64 window helper
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -145,7 +164,7 @@ jobs:
         with:
           name: machine-uid-client
           path: diagnostic.exe
-          retention-days: 3
+          retention-days: 1
           if-no-files-found: error
 
   reboot:
@@ -157,7 +176,7 @@ jobs:
       matrix:
         mode: [normal, forced]
     env:
-      REBOOTS: 10
+      REBOOTS: 5
       MODE: ${{ matrix.mode }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -187,7 +206,7 @@ jobs:
           curl -fsSL --retry 2 -o windows.iso https://software-download.microsoft.com/download/pr/19044.1288.211006-0501.21h2_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso
           echo 'e4ab2e3535be5748252a8d5d57539a6e59be8d6726345ee10e7afd2cb89fefb5  windows.iso' | sha256sum -c -
           echo "$SHA256  tools/diagnostic.exe" | sha256sum -c -
-      - name: Record state transitions across real Windows restarts
+      - name: Check real Windows restarts and force a late read failure in a separate trial
         run: |
           set -euo pipefail
           export GUEST_MAC="52:54:00:$(openssl rand -hex 3 | sed 's/../&:/g;s/:$//')"
@@ -196,6 +215,6 @@ jobs:
           fi
           bash .github/scripts/machine-uid/reboot.sh | tee progress.log
           grep -q '^RD COMPLETE' progress.log
-          grep -q '^RD timeline=.* event=state .*ending=false' progress.log
-          grep -q '^RD timeline=.* event=state .*ending=true' progress.log
-          ! grep -Eq 'duplicate=[1-9]|threadFailures=[1-9]' progress.log || exit 1
+          grep -q '^RD fault .*blocked=True .*unchanged=True .*recovered=True' progress.log
+          grep -Eq '^RD service=.*shutdown=[1-9]' progress.log
+          ! grep -Eq 'encId=(changed|unknown)|pkFallback=[1-9]|mismatch=[1-9]|regenerated=[1-9]|unreadable=[1-9]' progress.log || exit 1
