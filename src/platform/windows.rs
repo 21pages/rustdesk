@@ -840,7 +840,40 @@ pub(crate) fn log_machine_uid_start(log_name: &str) {
     );
 }
 
+fn watch_machine_guid() {
+    let pid = std::process::id();
+    let mut logged_shutdown = false;
+    let mut logged_failure = false;
+    loop {
+        let ending = unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 };
+        if ending && !logged_shutdown {
+            log::info!("[MachineGuid] watch shutdown detected pid={pid}");
+            logged_shutdown = true;
+        }
+        // Bypass the UUID cache so we keep sampling the registry throughout shutdown.
+        match hbb_common::machine_uid::get() {
+            Ok(id) if id.is_empty() && !logged_failure => {
+                log::warn!(
+                    "[MachineGuid] watch read failed pid={pid} session_ending={ending} empty=true"
+                );
+                logged_failure = true;
+            }
+            Err(e) if !logged_failure => {
+                log::warn!(
+                    "[MachineGuid] watch read failed pid={pid} session_ending={ending} error={e}"
+                );
+                logged_failure = true;
+            }
+            _ => {}
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 pub(crate) fn prepare_server_start() -> bool {
+    if let Err(e) = std::thread::Builder::new().spawn(watch_machine_guid) {
+        log::warn!("[MachineGuid] watch thread failed to start: {e}");
+    }
     for attempt in 0..3 {
         if attempt > 0 {
             std::thread::sleep(Duration::from_millis(50));
