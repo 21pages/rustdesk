@@ -1,19 +1,20 @@
-name: Windows service restart test
+name: Windows shutdown probes
 on:
   push:
-    branches: [machine-uid-reboot-ci]
-    paths:
-      - .github/workflows/machine-uid-service.yml
-      - .github/scripts/machine-uid/service.ps1
+    branches: [ci-machine-uid-shutdown-probes]
 permissions:
   contents: read
-  actions: read
 jobs:
   service:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [watch, even-exit]
     env:
-      REBOOTS: 0
+      REBOOTS: 10
+      PROBE: ${{ matrix.probe }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -27,26 +28,31 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils acl genisoimage mtools tesseract-ocr tesseract-ocr-eng > /dev/null
           sudo setfacl -m u:"$(whoami)":rw /dev/kvm
-      - name: Verify the latest test client and Windows installation media
+      - name: Verify the published x64 client and Windows installation media
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=machine-uid-client" > artifacts.json
-          read -r id digest run < <(jq -r 'first(.artifacts[] | select(.expired == false and .workflow_run.head_branch == "machine-uid-reboot-ci")) | [.id, .digest, .workflow_run.id] | @tsv' artifacts.json)
-          echo "Using artifact $id from run $run"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > client.zip
-          echo "${digest#sha256:}  client.zip" | sha256sum -c -
-          unzip -q client.zip diagnostic.exe -d tools
+          tag="machine-uid-$PROBE-nightly"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > release.json
+          read -r id digest < <(jq -er '.assets[] | select(.name == "rustdesk-1.5.4-x86_64.exe" and .state == "uploaded") | [.id, .digest] | @tsv' release.json)
+          mkdir -p tools
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$id" > tools/diagnostic.exe
+          echo "${digest#sha256:}  tools/diagnostic.exe" | sha256sum -c -
           sha256sum tools/diagnostic.exe
           curl -fsSL --retry 2 -o windows.iso https://software-download.microsoft.com/download/pr/19044.1288.211006-0501.21h2_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso
           echo 'e4ab2e3535be5748252a8d5d57539a6e59be8d6726345ee10e7afd2cb89fefb5  windows.iso' | sha256sum -c -
-      - name: Check service recovery after three simulated server exits
+      - name: Run real Windows guest restarts
         run: |
           set -euo pipefail
-          cp .github/scripts/machine-uid/service.ps1 tools/
-          # Keep this VM's network identity separate from the reboot test.
           export GUEST_MAC="52:54:00:$(openssl rand -hex 3 | sed 's/../&:/g;s/:$//')"
           bash .github/scripts/machine-uid/reboot.sh | tee progress.log
-          test "$(grep -c '^RD trial=' progress.log)" = 3
           grep -q '^RD COMPLETE' progress.log
+          if [[ "$PROBE" == watch ]]; then
+            grep -q '^RD watch=[1-9].* shutdown=[1-9]' progress.log
+            ! grep -Eq 'duplicate=[1-9]|threadFailures=[1-9]' progress.log || exit 1
+          else
+            grep -q '^RD decision=.* simulate=false .*primed=1' progress.log
+            grep -q '^RD decision=.* simulate=true .*primed=0' progress.log
+            grep -q '^RD relaunch=.* exit=0 .*started=1' progress.log
+          fi

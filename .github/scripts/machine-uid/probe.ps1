@@ -90,6 +90,30 @@ try {
     Report "boot=$round id=$compare confirmed=$confirmed responses=$replies starts=$started whileEnding=$shutting"
     Report "readsOK=$ok readFailures=$failed empty=$empty pkFallback=$fallback mismatch=$conflict regenerated=$new unreadable=$bad"
     Report "endingOK=$endingOK endingFailures=$endingFailures error19=$error19 primed=$primed blocked=$blocked"
+    $shutdown = Count-Events '\[MachineGuid\] watch shutdown detected'
+    $failures = Count-Events '\[MachineGuid\] watch read failed'
+    $endingErrors = Count-Events 'watch read failed .*session_ending=true'
+    $threadFailures = Count-Events '\[MachineGuid\] watch thread failed'
+    $duplicate = @($logs -match 'watch (shutdown detected|read failed) pid=' |
+        Group-Object { [regex]::Match($_, 'watch .+? pid=\d+').Value } |
+        Where-Object { $_.Count -gt 1 }).Count
+    Report "watch=$round shutdown=$shutdown failures=$failures duringShutdown=$endingErrors duplicate=$duplicate threadFailures=$threadFailures"
+    foreach ($line in $logs) {
+        if ($line -match 'shutdown test pid=(\d+) second=(\d+) simulate_exit=(true|false)') {
+            $child, $second, $simulate = $Matches[1], $Matches[2], $Matches[3]
+            if (([int]$second % 2 -eq 0) -ne ($simulate -eq 'true')) { throw 'second mismatch' }
+            $reads = Count-Events "read ok pid=$child .*session_ending=true empty=false caller=server_start"
+            Report "decision=$round pid=$child second=$second simulate=$simulate primed=$reads"
+            if ($simulate -eq 'true' -and $reads) { throw 'simulated exit reached config' }
+        }
+        if ($line -match 'server restarted service_pid=(\d+) server_pid=(\d+) .*previous_exit=Some\((\d+)\).*previous_pid=Some\((\d+)\)') {
+            $service, $next, $code, $prev = $Matches[1], $Matches[2], $Matches[3], $Matches[4]
+            if (Count-Events "shutdown test pid=$prev second=\d+ simulate_exit=true") {
+                $startedAgain = Count-Events "process start role=server pid=$next .*session_ending=true"
+                Report "relaunch=$round service=$service prev=$prev exit=$code next=$next started=$startedAgain"
+            }
+        }
+    }
     if ($round -eq 0 -and ($compare -ne 'same' -or !$primed)) { throw 'missing baseline' }
     if ($round -ge REBOOTS) {
         if (Test-Path "$PSScriptRoot\service.ps1") {
@@ -101,6 +125,8 @@ try {
         $stage = 'restart'
         Set-Content "$state\lastboot" $lastBoot
         Set-Content "$state\round" ($round + 1)
+        # Vary the start of shutdown to sample both wall-clock parities.
+        while ((Get-Date).Second % 2 -ne $round % 2) { Start-Sleep -Milliseconds 50 }
         shutdown.exe /r /f /t 0
         if ($LASTEXITCODE -ne 0) { throw 'restart request failed' }
     }
