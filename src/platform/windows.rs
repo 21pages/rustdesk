@@ -841,16 +841,33 @@ pub(crate) fn log_machine_uid_start(log_name: &str) {
 }
 
 pub(crate) fn prepare_server_start() -> bool {
+    can_start_server(hbb_common::try_cache_machine_uid, || unsafe {
+        GetSystemMetrics(SM_SHUTTINGDOWN) != 0
+    })
+}
+
+fn can_start_server(
+    mut cache_uid: impl FnMut() -> io::Result<bool>,
+    session_ending: impl FnOnce() -> bool,
+) -> bool {
+    let mut write_protected = false;
     for attempt in 0..3 {
         if attempt > 0 {
             std::thread::sleep(Duration::from_millis(50));
         }
-        if hbb_common::try_cache_machine_uid() {
-            return true;
+        match cache_uid() {
+            Ok(true) => return true,
+            Ok(false) => {}
+            Err(e) => write_protected |= e.raw_os_error() == Some(ERROR_WRITE_PROTECT as i32),
         }
     }
-    // During shutdown, the fallback key can make a valid encrypted ID look unreadable.
-    if unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 } {
+    // A server relaunched late in shutdown can see a write-protected registry
+    // even when SM_SHUTTINGDOWN is clear. The fallback key could replace the ID.
+    if write_protected {
+        log::warn!("[MachineGuid] skipping server startup after ERROR_WRITE_PROTECT");
+        return false;
+    }
+    if session_ending() {
         log::warn!(
             "[MachineGuid] skipping server startup during session shutdown after failed reads"
         );
@@ -5057,6 +5074,25 @@ pub(super) fn get_pids_with_first_arg_by_wmic<S1: AsRef<str>, S2: AsRef<str>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn machine_uid_write_protection_blocks_fallback_even_without_shutdown_flag() {
+        let mut reads = [Err(io::Error::from_raw_os_error(19)), Ok(false), Ok(false)].into_iter();
+        assert!(!can_start_server(|| reads.next().unwrap(), || false));
+    }
+
+    #[test]
+    fn machine_uid_retry_can_recover_from_write_protection() {
+        let mut reads = [Err(io::Error::from_raw_os_error(19)), Ok(false), Ok(true)].into_iter();
+        assert!(can_start_server(|| reads.next().unwrap(), || true));
+    }
+
+    #[test]
+    fn machine_uid_other_failures_allow_fallback_only_outside_shutdown() {
+        let denied = || Err(io::Error::from_raw_os_error(5));
+        assert!(can_start_server(denied, || false));
+        assert!(!can_start_server(denied, || true));
+    }
 
     #[test]
     fn vbs_files_use_utf16le_with_bom_and_crlf() {
