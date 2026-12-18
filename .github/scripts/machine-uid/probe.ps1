@@ -9,7 +9,8 @@ try {
     $exe = 'C:\Program Files\RustDesk\rustdesk.exe'
     $data = 'C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk'
     $state = 'C:\RebootTest'
-    $lastBoot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.Ticks
+    $bootTime = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
+    $lastBoot = $bootTime.Ticks
     if (!(Test-Path $state)) {
         Report "start build=$([Environment]::OSVersion.Version.Build)"
         New-Item -Type Directory -Path $state | Out-Null
@@ -98,20 +99,32 @@ try {
         Group-Object { [regex]::Match($_, 'watch .+? pid=\d+').Value } |
         Where-Object { $_.Count -gt 1 }).Count
     Report "watch=$round shutdown=$shutdown failures=$failures duringShutdown=$endingErrors duplicate=$duplicate threadFailures=$threadFailures"
-    foreach ($line in $logs) {
-        if ($line -match 'shutdown test pid=(\d+) second=(\d+) simulate_exit=(true|false)') {
-            $child, $second, $simulate = $Matches[1], $Matches[2], $Matches[3]
-            if (([int]$second % 2 -eq 0) -ne ($simulate -eq 'true')) { throw 'second mismatch' }
-            $reads = Count-Events "read ok pid=$child .*session_ending=true empty=false caller=server_start"
-            Report "decision=$round pid=$child second=$second simulate=$simulate primed=$reads"
-            if ($simulate -eq 'true' -and $reads) { throw 'simulated exit reached config' }
+    # Keep the guest's UTC timestamps. Serial output arrives only after the next boot.
+    Report "clock=$round event=boot at=$($bootTime.ToString('yyyyMMddHHmmssffffff'))"
+    if ($round -gt 0) {
+        foreach ($eventId in 1074,13,12) {
+            $provider = if ($eventId -eq 1074) { 'User32' } else { 'Microsoft-Windows-Kernel-General' }
+            $record = Get-WinEvent -FilterHashtable @{LogName='System';ProviderName=$provider;Id=$eventId} -MaxEvents 1 -ErrorAction SilentlyContinue
+            if ($record) { Report "clock=$round event=$eventId at=$($record.TimeCreated.ToString('yyyyMMddHHmmssffffff'))" }
         }
-        if ($line -match 'server restarted service_pid=(\d+) server_pid=(\d+) .*previous_exit=Some\((\d+)\).*previous_pid=Some\((\d+)\)') {
-            $service, $next, $code, $prev = $Matches[1], $Matches[2], $Matches[3], $Matches[4]
-            if (Count-Events "shutdown test pid=$prev second=\d+ simulate_exit=true") {
-                $startedAgain = Count-Events "process start role=server pid=$next .*session_ending=true"
-                Report "relaunch=$round service=$service prev=$prev exit=$code next=$next started=$startedAgain"
-            }
+    }
+    foreach ($line in ($logs | Sort-Object)) {
+        if ($line -notmatch '^\[([0-9-]+ [0-9:.]+) .*?\[MachineGuid\] (.+)$') { continue }
+        $at = $Matches[1] -replace '\D',''
+        $msg = $Matches[2]
+        $prefix = "timeline=$round at=$at"
+        if ($msg -match '^process start role=(server|service) pid=(\d+) session=Some\((\d+)\) uptime_ms=(\d+) session_ending=(true|false)') {
+            Report "$prefix event=start role=$($Matches[1]) pid=$($Matches[2]) session=$($Matches[3]) uptime=$($Matches[4]) ending=$($Matches[5])"
+        } elseif ($msg -match '^server restarted service_pid=(\d+) server_pid=(\d+) session=(\d+)') {
+            Report "$prefix event=launch parent=$($Matches[1]) pid=$($Matches[2]) session=$($Matches[3])"
+        } elseif ($msg -match '^watch shutdown detected pid=(\d+)') {
+            Report "$prefix event=shutdown pid=$($Matches[1]) ending=true"
+        } elseif ($msg -match '^watch read failed pid=(\d+) session_ending=(true|false)') {
+            $child,$ending = $Matches[1],$Matches[2]
+            $err = if ($msg -match 'os error (\d+)') { $Matches[1] } elseif ($msg -match 'empty=true') { 'empty' } else { 'other' }
+            Report "$prefix event=failed pid=$child ending=$ending error=$err"
+        } elseif ($msg -match '^read (ok|failed) pid=(\d+) uptime_ms=(\d+) session_ending=(true|false).*caller=server_start') {
+            Report "$prefix event=initial result=$($Matches[1]) pid=$($Matches[2]) uptime=$($Matches[3]) ending=$($Matches[4])"
         }
     }
     if ($round -eq 0 -and ($compare -ne 'same' -or !$primed)) { throw 'missing baseline' }
@@ -127,6 +140,7 @@ try {
         Set-Content "$state\round" ($round + 1)
         # Vary the start of shutdown to sample both wall-clock parities.
         while ((Get-Date).Second % 2 -ne $round % 2) { Start-Sleep -Milliseconds 50 }
+        Report "clock=$($round+1) event=request at=$((Get-Date).ToString('yyyyMMddHHmmssffffff'))"
         shutdown.exe /r /f /t 0
         if ($LASTEXITCODE -ne 0) { throw 'restart request failed' }
     }

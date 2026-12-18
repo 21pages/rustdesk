@@ -1,20 +1,15 @@
-name: Windows shutdown probes
+name: MachineGuid shutdown timeline
 on:
   push:
-    branches: [ci-machine-uid-shutdown-probes]
+    branches: [ci-machine-uid-timeline]
 permissions:
   contents: read
 jobs:
   service:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
-    strategy:
-      fail-fast: false
-      matrix:
-        probe: [watch, even-exit]
     env:
       REBOOTS: 10
-      PROBE: ${{ matrix.probe }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -33,9 +28,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="machine-uid-$PROBE-nightly"
+          tag="machine-uid-watch-nightly"
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > release.json
           read -r id digest < <(jq -er '.assets[] | select(.name == "rustdesk-1.5.4-x86_64.exe" and .state == "uploaded") | [.id, .digest] | @tsv' release.json)
+          test "$digest" = "sha256:d4e5f51b6cb7c1ec5ff18c8b70765f37eac6f8d7a3de74cd91c123d2f708528c"
           mkdir -p tools
           gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$id" > tools/diagnostic.exe
           echo "${digest#sha256:}  tools/diagnostic.exe" | sha256sum -c -
@@ -48,11 +44,6 @@ jobs:
           export GUEST_MAC="52:54:00:$(openssl rand -hex 3 | sed 's/../&:/g;s/:$//')"
           bash .github/scripts/machine-uid/reboot.sh | tee progress.log
           grep -q '^RD COMPLETE' progress.log
-          if [[ "$PROBE" == watch ]]; then
-            grep -q '^RD watch=[1-9].* shutdown=[1-9]' progress.log
-            ! grep -Eq 'duplicate=[1-9]|threadFailures=[1-9]' progress.log || exit 1
-          else
-            grep -q '^RD decision=.* simulate=false .*primed=1' progress.log
-            grep -q '^RD decision=.* simulate=true .*primed=0' progress.log
-            grep -q '^RD relaunch=.* exit=0 .*started=1' progress.log
-          fi
+          grep -q '^RD timeline=.* event=start ' progress.log
+          grep -q '^RD timeline=.* event=shutdown ' progress.log
+          ! grep -Eq 'duplicate=[1-9]|threadFailures=[1-9]' progress.log || exit 1
