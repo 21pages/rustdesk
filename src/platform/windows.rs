@@ -778,6 +778,8 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
                         }
                     }
                     let mut exit_code: DWORD = 0;
+                    let previous_pid = (!h_process.is_null())
+                        .then(|| winapi::um::processthreadsapi::GetProcessId(h_process));
                     if h_process.is_null()
                         || (GetExitCodeProcess(h_process, &mut exit_code) == TRUE
                             && exit_code != STILL_ACTIVE
@@ -787,9 +789,9 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
                             Ok(ptr) => {
                                 if !ptr.is_null() {
                                     hbb_common::throttled_log!(
-                                        Duration::from_secs(1),
+                                        Duration::from_millis(100),
                                         info,
-                                        "[MachineGuid] server restarted service_pid={} server_pid={} session={session_id} previous_exit={:?} close_sent={close_sent}",
+                                        "[MachineGuid] server restarted service_pid={} server_pid={} session={session_id} previous_exit={:?} close_sent={close_sent} previous_pid={previous_pid:?}",
                                         std::process::id(),
                                         winapi::um::processthreadsapi::GetProcessId(ptr),
                                         (!h_process.is_null()).then_some(exit_code),
@@ -841,6 +843,18 @@ pub(crate) fn log_machine_uid_start(log_name: &str) {
 }
 
 pub(crate) fn prepare_server_start() -> bool {
+    if unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 } {
+        use hbb_common::chrono::{Timelike, Utc};
+        let second = Utc::now().second();
+        let simulate_exit = second % 2 == 0;
+        log::info!(
+            "[MachineGuid] shutdown test pid={} second={second} simulate_exit={simulate_exit}",
+            std::process::id(),
+        );
+        if simulate_exit {
+            return false;
+        }
+    }
     for attempt in 0..3 {
         if attempt > 0 {
             std::thread::sleep(Duration::from_millis(50));
