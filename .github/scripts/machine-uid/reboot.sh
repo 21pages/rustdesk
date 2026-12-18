@@ -32,6 +32,19 @@ for attempt in $(seq 1 $((300+REBOOTS*18))); do
   kill -0 "$vm"
   if (( attempt % 12 == 0 )); then
     echo "VM elapsed $((attempt*5))s, disk usage $(du -h guest.qcow2 | cut -f1)"
+    if (( attempt >= 60 && $(stat -c %b guest.qcow2) < 2048 )); then
+      echo 'Windows setup did not begin writing to the guest disk'
+      exit 1
+    fi
+    if [[ -n ${lines:-} && "$lines" == "${last_lines:-0}" ]]; then
+      idle=$((${idle:-0}+1))
+      if (( idle >= 4 )); then
+        echo 'No new guest observations for four minutes'
+        exit 1
+      fi
+    else
+      idle=0
+    fi
     if ! grep -q '^RD ' serial.txt || [[ ${last_lines:-0} == "${lines:-0}" ]]; then
       python3 - <<'PY'
 import socket, time

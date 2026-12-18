@@ -6,7 +6,6 @@ function Report([string]$line) {
 }
 $stage = 'initialize'
 try {
-    $exe = 'C:\Program Files\RustDesk\rustdesk.exe'
     $data = 'C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk'
     $state = 'C:\RebootTest'
     $bootTime = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
@@ -38,19 +37,12 @@ try {
     $stage = 'identity'
     Report "probe=$round stage=identity"
     Start-Sleep -Seconds 15
-    $id = ''
-    for ($i = 0; $i -lt 4; $i++) {
-        $output = & $exe --get-id | Out-String
-        $id = [regex]::Match($output,'(?m)^\s*([0-9]{6,16})\s*$').Groups[1].Value
-        if ($id) { break }
-        Start-Sleep 3
-    }
+    # Avoid launching an extra client during the shutdown experiment.
+    $stored = Select-String -Path "$data\config\RustDesk.toml" -Pattern '^enc_id\s*=' -ErrorAction SilentlyContinue | Select-Object -First 1
     $compare = 'unknown'
-    if ($id) {
-        if ($round -eq 0) { Set-Content "$state\first" $id }
-        if (Test-Path "$state\first") {
-            $compare = if ($id -eq (Get-Content "$state\first")) { 'same' } else { 'changed' }
-        }
+    if ($stored) {
+        if ($round -eq 0) { Set-Content "$state\first" $stored.Line }
+        $compare = if ($stored.Line -ceq (Get-Content "$state\first")) { 'same' } else { 'changed' }
     }
     $stage = 'logs'
     Report "probe=$round stage=logs"
@@ -88,7 +80,7 @@ try {
     $new = Count-Events 'ID is invalid, generating new one .*enc_id_present=true'
     $bad = Count-Events 'replacing unreadable enc_id'
     $replies = Count-Events 'Latency of .+:\s*[\d.]+ms'
-    Report "boot=$round id=$compare confirmed=$confirmed responses=$replies starts=$started whileEnding=$shutting"
+    Report "boot=$round encId=$compare confirmed=$confirmed responses=$replies starts=$started whileEnding=$shutting"
     Report "readsOK=$ok readFailures=$failed empty=$empty pkFallback=$fallback mismatch=$conflict regenerated=$new unreadable=$bad"
     Report "endingOK=$endingOK endingFailures=$endingFailures error19=$error19 primed=$primed blocked=$blocked"
     $shutdown = Count-Events '\[MachineGuid\] watch shutdown detected'
