@@ -1,0 +1,36 @@
+--- a/src/platform/windows.rs
++++ b/src/platform/windows.rs
+@@ -843,8 +843,17 @@
+ fn watch_machine_guid() {
+     let pid = std::process::id();
++    let mut previous = None;
+     let mut logged_shutdown = false;
+     let mut logged_failure = false;
+     loop {
+         let ending = unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 };
++        if previous.replace(ending) != Some(ending) {
++            hbb_common::throttled_log!(
++                Duration::from_millis(10),
++                info,
++                "[MachineGuid] watch state pid={pid} uptime_ms={} session_ending={ending}",
++                unsafe { winapi::um::sysinfoapi::GetTickCount64() },
++            );
++        }
+         if ending && !logged_shutdown {
+             log::info!("[MachineGuid] watch shutdown detected pid={pid}");
+@@ -855,5 +864,6 @@
+             Ok(id) if id.is_empty() && !logged_failure => {
+                 log::warn!(
+-                    "[MachineGuid] watch read failed pid={pid} session_ending={ending} empty=true"
++                    "[MachineGuid] watch read failed pid={pid} session_ending={ending} after={} empty=true",
++                    unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 },
+                 );
+                 logged_failure = true;
+@@ -861,5 +871,6 @@
+             Err(e) if !logged_failure => {
+                 log::warn!(
+-                    "[MachineGuid] watch read failed pid={pid} session_ending={ending} error={e}"
++                    "[MachineGuid] watch read failed pid={pid} session_ending={ending} after={} error={e}",
++                    unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 },
+                 );
+                 logged_failure = true;

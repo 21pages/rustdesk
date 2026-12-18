@@ -1,16 +1,12 @@
-name: MachineGuid reboot test
+name: MachineGuid transition test
 on:
   push:
-    branches: [machine-uid-reboot-ci]
-    paths-ignore:
-      - .github/workflows/machine-uid-service.yml
-      - .github/scripts/machine-uid/service.ps1
+    branches: [ci-machine-uid-state-probe]
 permissions:
   contents: read
   actions: read
 jobs:
   windows:
-    if: "${{ !contains(github.event.head_commit.message, '[reuse-client-49758144880]') }}"
     runs-on: windows-2022
     timeout-minutes: 125
     outputs:
@@ -26,14 +22,26 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-          ref: c2d88e6a3e58200b4962493b8330adb99c653953
-      - name: Verify the client and common library revisions
+          ref: 8763ab056aeb21ad3bc5f418f11ff6c7a9514d76
+      - name: Check out the CI-only logging patch
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          path: instrumentation
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/scripts/machine-uid/shutdown-state.patch
+      - name: Verify the client revisions and instrument the test watcher
         shell: bash
         run: |
+          set -euo pipefail
           git log -1 --oneline
           git submodule status libs/hbb_common
-          test "$(git rev-parse HEAD)" = c2d88e6a3e58200b4962493b8330adb99c653953
-          test "$(git -C libs/hbb_common rev-parse HEAD)" = 51d7cb021d7f85caa328cc53dd60b39360d82114
+          test "$(git rev-parse HEAD)" = 8763ab056aeb21ad3bc5f418f11ff6c7a9514d76
+          test "$(git -C libs/hbb_common rev-parse HEAD)" = 8ab234c979370322c905d447876ab029364bae3a
+
+          git -C instrumentation show HEAD:.github/scripts/machine-uid/shutdown-state.patch | git apply -
+          git diff --check
+          git diff --stat
 
       # The Windows-only fix has no FFI changes since the last diagnostic build.
       - name: Restore the generated bridge
@@ -112,14 +120,6 @@ jobs:
           $resource = Get-ChildItem ./flutter/build/windows/x64 -Recurse -Filter Runner.res | Select-Object -First 1
           if ($resource) { Copy-Item $resource.FullName ./libs/portable/Runner.res }
 
-      - name: Run MachineGuid startup tests on Windows
-        shell: bash
-        run: |
-          set -euo pipefail
-          features=$(python3 ./build.py --portable --flutter --skip-portable-pack --hwcodec --vram --print-features)
-          cargo test --locked --release --lib --features "$features" windows_machine_uid::tests:: | tee startup-tests.log
-          grep -q 'test result: ok. 3 passed' startup-tests.log
-
       - name: Restore the x64 window helper
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
@@ -150,11 +150,15 @@ jobs:
 
   reboot:
     needs: windows
-    if: ${{ !cancelled() && (needs.windows.result == 'success' || needs.windows.result == 'skipped') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 220
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [normal, forced]
     env:
-      REBOOTS: 120
+      REBOOTS: 10
+      MODE: ${{ matrix.mode }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -172,63 +176,26 @@ jobs:
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ needs.windows.result == 'skipped' && '49758144880' || github.run_id }}
+          run-id: ${{ github.run_id }}
           name: machine-uid-client
           path: tools
       - name: Verify Microsoft evaluation media and diagnostic client
         env:
-          SHA256: ${{ needs.windows.result == 'skipped' && '0ef82809a55d9e4289f293c4487afe8bb9543a295f36e82516382dfa20c9090e' || needs.windows.outputs.sha256 }}
+          SHA256: ${{ needs.windows.outputs.sha256 }}
         run: |
           set -euo pipefail
           curl -fsSL --retry 2 -o windows.iso https://software-download.microsoft.com/download/pr/19044.1288.211006-0501.21h2_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso
           echo 'e4ab2e3535be5748252a8d5d57539a6e59be8d6726345ee10e7afd2cb89fefb5  windows.iso' | sha256sum -c -
           echo "$SHA256  tools/diagnostic.exe" | sha256sum -c -
-      - name: Start a single Windows 10 LTSC guest
+      - name: Record state transitions across real Windows restarts
         run: |
-          bash .github/scripts/machine-uid/reboot.sh </dev/null >progress.log 2>&1 &
-          echo "$!" >test.pid
-      - name: Wait for installation and initial registration
-        timeout-minutes: 25
-        run: bash .github/scripts/machine-uid/checkpoint.sh 0
-      - name: Check reboots 1 to 10
-        timeout-minutes: 20
-        run: bash .github/scripts/machine-uid/checkpoint.sh 10
-      - name: Check reboots 11 to 20
-        timeout-minutes: 20
-        run: bash .github/scripts/machine-uid/checkpoint.sh 20
-      - name: Check reboots 21 to 30
-        timeout-minutes: 20
-        run: bash .github/scripts/machine-uid/checkpoint.sh 30
-      - name: Check reboots 31 to 40
-        timeout-minutes: 20
-        run: bash .github/scripts/machine-uid/checkpoint.sh 40
-      - name: Check reboots 41 to 50
-        timeout-minutes: 20
-        run: bash .github/scripts/machine-uid/checkpoint.sh 50
-      - name: Check reboots 51 to 60
-        timeout-minutes: 20
-        run: bash .github/scripts/machine-uid/checkpoint.sh 60
-      - name: Check reboots 61 to 70
-        timeout-minutes: 20
-        run: bash .github/scripts/machine-uid/checkpoint.sh 70
-      - name: Check reboots 71 to 80
-        timeout-minutes: 20
-        run: bash .github/scripts/machine-uid/checkpoint.sh 80
-      - name: Check reboots 81 to 90
-        timeout-minutes: 20
-        run: bash .github/scripts/machine-uid/checkpoint.sh 90
-      - name: Check reboots 91 to 100
-        timeout-minutes: 20
-        run: bash .github/scripts/machine-uid/checkpoint.sh 100
-      - name: Check reboots 101 to 110
-        timeout-minutes: 20
-        run: bash .github/scripts/machine-uid/checkpoint.sh 110
-      - name: Check reboots 111 to 120
-        timeout-minutes: 20
-        run: bash .github/scripts/machine-uid/checkpoint.sh 120
-      - name: Verify every sample against the initial ID and registration
-        run: python3 .github/scripts/machine-uid/check.py progress.log "$REBOOTS"
-      - name: Show diagnostic counters
-        if: always()
-        run: |
-          if test -f progress.log; then cat progress.log; fi
+          set -euo pipefail
+          export GUEST_MAC="52:54:00:$(openssl rand -hex 3 | sed 's/../&:/g;s/:$//')"
+          if [[ "$MODE" == normal ]]; then
+            sed -i 's|shutdown.exe /r /f /t 0|shutdown.exe /r /t 0|' .github/scripts/machine-uid/probe.ps1
+          fi
+          bash .github/scripts/machine-uid/reboot.sh | tee progress.log
+          grep -q '^RD COMPLETE' progress.log
+          grep -q '^RD timeline=.* event=state .*ending=false' progress.log
+          grep -q '^RD timeline=.* event=state .*ending=true' progress.log
+          ! grep -Eq 'duplicate=[1-9]|threadFailures=[1-9]' progress.log || exit 1

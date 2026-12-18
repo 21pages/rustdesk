@@ -117,12 +117,14 @@ try {
             Report "$prefix event=start role=$($Matches[1]) pid=$($Matches[2]) session=$($Matches[3]) uptime=$($Matches[4]) ending=$($Matches[5])"
         } elseif ($msg -match '^server restarted service_pid=(\d+) server_pid=(\d+) session=(\d+)') {
             Report "$prefix event=launch parent=$($Matches[1]) pid=$($Matches[2]) session=$($Matches[3])"
+        } elseif ($msg -match '^watch state pid=(\d+) uptime_ms=(\d+) session_ending=(true|false)') {
+            Report "$prefix event=state pid=$($Matches[1]) uptime=$($Matches[2]) ending=$($Matches[3])"
         } elseif ($msg -match '^watch shutdown detected pid=(\d+)') {
             Report "$prefix event=shutdown pid=$($Matches[1]) ending=true"
-        } elseif ($msg -match '^watch read failed pid=(\d+) session_ending=(true|false)') {
-            $child,$ending = $Matches[1],$Matches[2]
+        } elseif ($msg -match '^watch read failed pid=(\d+) session_ending=(true|false) after=(true|false)') {
+            $child,$ending,$after = $Matches[1],$Matches[2],$Matches[3]
             $err = if ($msg -match 'os error (\d+)') { $Matches[1] } elseif ($msg -match 'empty=true') { 'empty' } else { 'other' }
-            Report "$prefix event=failed pid=$child ending=$ending error=$err"
+            Report "$prefix event=failed pid=$child ending=$ending after=$after error=$err"
         } elseif ($msg -match '^read (ok|failed) pid=(\d+) uptime_ms=(\d+) session_ending=(true|false).*caller=server_start') {
             Report "$prefix event=initial result=$($Matches[1]) pid=$($Matches[2]) uptime=$($Matches[3]) ending=$($Matches[4])"
         }
