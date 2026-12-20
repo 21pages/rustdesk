@@ -27,6 +27,12 @@ try {
         $round = [int](Get-Content "$state\round")
         if ($lastBoot -le [long](Get-Content "$state\lastboot")) { throw 'no reboot' }
     }
+    $control = "$state\serviceOnly"
+    if ($round -gt 0) {
+        $mode = if (Test-Path $control) { 'serviceOnly' } else { 'combined' }
+        Report "group=$round mode=$mode"
+        if (Test-Path $control) { Remove-Item $control }
+    }
     $stage = 'service'
     Report "probe=$round stage=service"
     for ($i = 0; $i -lt 90; $i++) {
@@ -85,6 +91,10 @@ try {
     Report "endingOK=$endingOK endingFailures=$endingFailures error19=$error19 primed=$primed blocked=$blocked"
     $shutdown = Count-Events 'Got service control event: Shutdown'
     $closed = Count-Events 'close received'
+    $deferred = Count-Events 'deferring server restart for 3s'
+    $byService = Count-Events 'deferring server restart .*service_ending=true'
+    $byChild = Count-Events 'deferring server restart .*previous_exit=1115'
+    Report "defer=$round total=$deferred serviceFlag=$byService childExit=$byChild"
     $waitEnding = Count-Events 'delaying server startup .*session_ending=true'
     $wait19 = Count-Events 'delaying server startup .*write_protected=true'
     Report "service=$round shutdown=$shutdown close=$closed waitEnding=$waitEnding wait19=$wait19"
@@ -108,10 +118,14 @@ try {
         $at = $Matches[1] -replace '\D',''
         $msg = $Matches[2]
         $prefix = "timeline=$round at=$at"
-        if ($msg -match '^process start role=(server|service) pid=(\d+) session=Some\((\d+)\) uptime_ms=(\d+) session_ending=(true|false)') {
+        if ($msg -match '^probe (actor=\d+ step=[a-zA-Z0-9 =_-]+)') {
+            Report "trace=$round at=$at $($Matches[1])"
+        } elseif ($msg -match '^process start role=(server|service) pid=(\d+) session=Some\((\d+)\) uptime_ms=(\d+) session_ending=(true|false)') {
             Report "$prefix event=start role=$($Matches[1]) pid=$($Matches[2]) session=$($Matches[3]) uptime=$($Matches[4]) ending=$($Matches[5])"
         } elseif ($msg -match '^server restarted service_pid=(\d+) server_pid=(\d+) session=(\d+)') {
             Report "$prefix event=launch parent=$($Matches[1]) pid=$($Matches[2]) session=$($Matches[3])"
+        } elseif ($msg -match '^deferring server restart for 3s service_ending=(true|false) previous_exit=(\d+)') {
+            Report "$prefix event=defer ending=$($Matches[1]) exit=$($Matches[2])"
         } elseif ($msg -match '^delaying server startup for 3s pid=(\d+) session_ending=(true|false) write_protected=(true|false)') {
             Report "$prefix event=delay pid=$($Matches[1]) ending=$($Matches[2]) protected=$($Matches[3])"
         } elseif ($msg -match '^skipping server startup') {
@@ -167,6 +181,12 @@ try {
             $entered = @($delta -match 'start --server with user').Count
             $failed19 = @($delta -match 'read failed .*session_ending=false caller=server_start os_error=Some\(19\)').Count
             $blocked = @($delta -match 'skipping server startup|replacing unreadable enc_id|sent RegisterPk with uuid=public_key').Count
+            foreach ($line in ($delta -match '\[MachineGuid\] probe ' | Sort-Object)) {
+                if ($line -match '^\[([0-9-]+ [0-9:.]+) .*?\[MachineGuid\] probe (actor=\d+ step=[a-zA-Z0-9 =_-]+)') {
+                    $at = $Matches[1] -replace '\D',''
+                    Report "simulation=19 at=$at $($Matches[2])"
+                }
+            }
             Report "faultCounts delays=$($delays.Count) releases=$($released.Count) starts=$started entered=$entered error19=$failed19 blocked=$blocked"
             if ($delays.Count -ne 1 -or $released.Count -ne 1) { throw 'missing or repeated delay' }
             $waitingPid = [int][regex]::Match($delays[0],$delayPattern).Groups[1].Value
@@ -184,9 +204,58 @@ try {
         } finally {
             Remove-Item $marker -ErrorAction SilentlyContinue
         }
+        # Simulate a child reporting shutdown while Windows keeps running.
+        $stage = 'resume'
+        function Get-ServiceEvents {
+            foreach ($root in $paths) {
+                Get-ChildItem "$root\log\service\*.log" -ErrorAction SilentlyContinue |
+                    ForEach-Object { Get-Content -LiteralPath $_.FullName -ErrorAction SilentlyContinue }
+            }
+        }
+        $forceService = "$state\forceService"
+        foreach ($code in 1115,0) {
+            $currentChild = @(Get-Servers)
+            if ($currentChild.Count -ne 1) { throw 'missing child before resume test' }
+            $oldPid = $currentChild[0].ProcessId
+            $previousService = @(Get-ServiceEvents)
+            if ($code -eq 0) { New-Item -ItemType File -Path $forceService | Out-Null }
+            try {
+                $result = Invoke-CimMethod -InputObject $currentChild[0] -MethodName Terminate -Arguments @{Reason=[uint32]$code}
+                if ($result.ReturnValue -ne 0) { throw 'could not simulate shutdown exit in guest' }
+                for ($i = 0; $i -lt 40; $i++) {
+                    Start-Sleep -Milliseconds 250
+                    $child = @(Get-Servers | Where-Object { $_.ProcessId -ne $oldPid })
+                    if ($child.Count -eq 1) { break }
+                }
+                if ($child.Count -ne 1) { throw 'service did not resume' }
+                Start-Sleep -Seconds 3
+                $events = @(Get-ServiceEvents | Where-Object { $previousService -cnotcontains $_ })
+                $check = @($events -match "step=check old=$oldPid code=$code ")
+                $hold = @($events -match "step=defer old=$oldPid code=$code")
+                $permit = @($events -match 'step=permit old=0 resumed=true')
+                $launch = @($events -match "step=launch reason=watchdog new=$($child[0].ProcessId) ")
+                Report "resumeCounts exit=$code checks=$($check.Count) deferred=$($hold.Count) permits=$($permit.Count) launched=$($launch.Count)"
+                foreach ($line in ($events -match '\[MachineGuid\] probe ' | Sort-Object)) {
+                    if ($line -match '^\[([0-9-]+ [0-9:.]+) .*?\[MachineGuid\] probe (actor=\d+ step=[a-zA-Z0-9 =_-]+)') {
+                        $at = $Matches[1] -replace '\D',''
+                        Report "simulation=$code at=$at $($Matches[2])"
+                    }
+                }
+                if ($check.Count -ne 1 -or $hold.Count -ne 1 -or $permit.Count -ne 1 -or $launch.Count -ne 1) { throw 'missing or repeated service delay' }
+                $waitMs = [math]::Round(((Get-LogTime $launch[0]) - (Get-LogTime $hold[0])).TotalMilliseconds)
+                $alive = (Get-Servers).ProcessId -eq $child[0].ProcessId
+                $sameId = (Select-String -Path $conf -Pattern '^enc_id\s*=' | Select-Object -First 1).Line -ceq (Get-Content "$state\first")
+                Report "resume exit=$code waitMs=$waitMs alive=$alive sameId=$sameId"
+                if ($waitMs -lt 2950 -or $waitMs -gt 6000 -or !$alive -or !$sameId) { throw 'unexpected relaunch result' }
+            } finally {
+                if (Test-Path $forceService) { Remove-Item $forceService }
+            }
+        }
         Report 'COMPLETE'
     } else {
         $stage = 'restart'
+        # ABBA pairs offset wall-clock parity and use the same installation and identity.
+        if (($round + 1) -in 2,3,6,7,10) { New-Item -ItemType File -Path $control | Out-Null }
         Set-Content "$state\lastboot" $lastBoot
         Set-Content "$state\round" ($round + 1)
         # Vary the start of shutdown to sample both wall-clock parities.
