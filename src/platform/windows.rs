@@ -847,30 +847,41 @@ pub(crate) fn prepare_server_start() -> bool {
 
 fn can_start_server(
     mut cache_uid: impl FnMut() -> io::Result<bool>,
-    session_ending: impl FnOnce() -> bool,
+    session_ending: impl Fn() -> bool,
 ) -> bool {
+    let mut ending = session_ending();
     let mut write_protected = false;
     for attempt in 0..3 {
-        if attempt > 0 {
-            std::thread::sleep(Duration::from_millis(50));
+        if ending {
+            break;
         }
         match cache_uid() {
             Ok(true) => return true,
             Ok(false) => {}
             Err(e) => write_protected |= e.raw_os_error() == Some(ERROR_WRITE_PROTECT as i32),
         }
+        if attempt < 2 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        ending = session_ending();
     }
-    // A server relaunched late in shutdown can see a write-protected registry
-    // even when SM_SHUTTINGDOWN is clear. The fallback key could replace the ID.
-    if write_protected {
-        log::warn!("[MachineGuid] skipping server startup after ERROR_WRITE_PROTECT");
+    if !ending && !write_protected {
+        return true;
+    }
+
+    // Keep this process alive until the service has a chance to receive Shutdown.
+    log::warn!(
+        "[MachineGuid] delaying server startup for 3s pid={} session_ending={ending} write_protected={write_protected}",
+        std::process::id(),
+    );
+    std::thread::sleep(Duration::from_secs(3));
+    if ending || session_ending() {
+        log::warn!("[MachineGuid] skipping server startup during session shutdown");
         return false;
     }
-    if session_ending() {
-        log::warn!(
-            "[MachineGuid] skipping server startup during session shutdown after failed reads"
-        );
-        return false;
+    // A persistent registry error alone must not put the service in a respawn loop.
+    if !matches!(cache_uid(), Ok(true)) {
+        log::warn!("[MachineGuid] retry failed after ERROR_WRITE_PROTECT, allowing UUID fallback");
     }
     true
 }
@@ -5075,22 +5086,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn machine_uid_write_protection_blocks_fallback_even_without_shutdown_flag() {
-        let mut reads = [Err(io::Error::from_raw_os_error(19)), Ok(false), Ok(false)].into_iter();
-        assert!(!can_start_server(|| reads.next().unwrap(), || false));
+    fn machine_uid_shutdown_delays_exit_even_when_uid_is_readable() {
+        let start = Instant::now();
+        assert!(!can_start_server(|| Ok(true), || true));
+        assert!(start.elapsed() >= Duration::from_secs(3));
     }
 
     #[test]
-    fn machine_uid_retry_can_recover_from_write_protection() {
+    fn machine_uid_persistent_write_protection_allows_start_after_delay() {
+        let start = Instant::now();
+        let protected = || Err(io::Error::from_raw_os_error(19));
+        assert!(can_start_server(protected, || false));
+        assert!(start.elapsed() >= Duration::from_secs(3));
+    }
+
+    #[test]
+    fn machine_uid_transient_or_unrelated_errors_allow_start() {
         let mut reads = [Err(io::Error::from_raw_os_error(19)), Ok(false), Ok(true)].into_iter();
-        assert!(can_start_server(|| reads.next().unwrap(), || true));
-    }
-
-    #[test]
-    fn machine_uid_other_failures_allow_fallback_only_outside_shutdown() {
+        assert!(can_start_server(|| reads.next().unwrap(), || false));
         let denied = || Err(io::Error::from_raw_os_error(5));
         assert!(can_start_server(denied, || false));
-        assert!(!can_start_server(denied, || true));
     }
 
     #[test]
