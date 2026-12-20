@@ -699,6 +699,7 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
     let mut h_process = launch_server(session_id, true).await.unwrap_or(NULL);
     let mut incoming = ipc::new_listener(crate::POSTFIX_SERVICE).await?;
     let mut stored_usid = None;
+    let mut restart_after = None;
     loop {
         let sids: Vec<_> = get_available_sessions(false)
             .iter()
@@ -782,6 +783,23 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
                             && exit_code != STILL_ACTIVE
                             && CloseHandle(h_process) == TRUE)
                     {
+                        if !h_process.is_null() {
+                            let ending = GetSystemMetrics(SM_SHUTTINGDOWN) != 0;
+                            if ending || exit_code == ERROR_SHUTDOWN_IN_PROGRESS {
+                                // Keep handling Close while allowing time for SCM to send Shutdown.
+                                h_process = NULL;
+                                restart_after = Some(Instant::now() + Duration::from_secs(3));
+                                hbb_common::throttled_log!(
+                                    Duration::from_secs(1),
+                                    info,
+                                    "[MachineGuid] deferring server restart for 3s service_ending={ending} previous_exit={exit_code}",
+                                );
+                                continue;
+                            }
+                        } else if restart_after.is_some_and(|at| Instant::now() < at) {
+                            continue;
+                        }
+                        restart_after = None;
                         match launch_server(session_id, !close_sent).await {
                             Ok(ptr) => {
                                 if !ptr.is_null() {
@@ -839,10 +857,13 @@ pub(crate) fn log_machine_uid_start(log_name: &str) {
     );
 }
 
-pub(crate) fn prepare_server_start() -> bool {
-    can_start_server(hbb_common::try_cache_machine_uid, || unsafe {
+pub(crate) fn prepare_server_start() {
+    if !can_start_server(hbb_common::try_cache_machine_uid, || unsafe {
         GetSystemMetrics(SM_SHUTTINGDOWN) != 0
-    })
+    }) {
+        // The service in session 0 may not see shutdown in the user's session.
+        std::process::exit(ERROR_SHUTDOWN_IN_PROGRESS as i32);
+    }
 }
 
 fn can_start_server(
