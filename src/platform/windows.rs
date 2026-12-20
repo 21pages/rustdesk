@@ -865,22 +865,20 @@ fn can_start_server(
         }
         ending = session_ending();
     }
-    if !ending && !write_protected {
-        return true;
+    if !ending && write_protected {
+        log::warn!(
+            "[MachineGuid] delaying server startup for 3s pid={} session_ending={ending} write_protected={write_protected}",
+            std::process::id(),
+        );
+        std::thread::sleep(Duration::from_secs(3));
+        ending = session_ending();
     }
-
-    // Keep this process alive until the service has a chance to receive Shutdown.
-    log::warn!(
-        "[MachineGuid] delaying server startup for 3s pid={} session_ending={ending} write_protected={write_protected}",
-        std::process::id(),
-    );
-    std::thread::sleep(Duration::from_secs(3));
-    if ending || session_ending() {
+    if ending {
         log::warn!("[MachineGuid] skipping server startup during session shutdown");
         return false;
     }
     // A persistent registry error alone must not put the service in a respawn loop.
-    if !matches!(cache_uid(), Ok(true)) {
+    if write_protected && !matches!(cache_uid(), Ok(true)) {
         log::warn!("[MachineGuid] retry failed after ERROR_WRITE_PROTECT, allowing UUID fallback");
     }
     true
@@ -5086,10 +5084,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn machine_uid_shutdown_delays_exit_even_when_uid_is_readable() {
+    fn machine_uid_shutdown_skips_start_without_delay() {
         let start = Instant::now();
         assert!(!can_start_server(|| Ok(true), || true));
-        assert!(start.elapsed() >= Duration::from_secs(3));
+        assert!(start.elapsed() < Duration::from_secs(3));
     }
 
     #[test]
