@@ -659,6 +659,19 @@ extern "system" {
     fn BlockInput(v: BOOL) -> BOOL;
 }
 
+// Disposable Windows VM only. Emit timings and process metadata, never IDs or keys.
+macro_rules! uid_probe {
+    ($($arg:tt)+) => {
+        hbb_common::throttled_log!(
+            Duration::from_millis(5),
+            info,
+            "[MachineGuid] probe actor={} {}",
+            std::process::id(),
+            format_args!($($arg)+)
+        )
+    };
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
     let event_handler = move |control_event| -> ServiceControlHandlerResult {
@@ -666,7 +679,10 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
         match control_event {
             ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
             ServiceControl::Stop | ServiceControl::Preshutdown | ServiceControl::Shutdown => {
-                send_close(crate::POSTFIX_SERVICE).ok();
+                uid_probe!("step=control event={control_event:?}");
+                if send_close(crate::POSTFIX_SERVICE).is_err() {
+                    uid_probe!("step=close_failed");
+                }
                 ServiceControlHandlerResult::NoError
             }
             _ => ServiceControlHandlerResult::NotImplemented,
@@ -676,12 +692,19 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
     // Register system service event handler
     let status_handle = service_control_handler::register(crate::get_app_name(), event_handler)?;
 
+    // The VM selects the next boot's notification before restarting Windows.
+    let pre = Path::new(r"C:\RebootTest\preshutdown").is_file();
+    let notification = if pre {
+        ServiceControlAccept::PRESHUTDOWN
+    } else {
+        ServiceControlAccept::SHUTDOWN
+    };
     let next_status = ServiceStatus {
         // Should match the one from system service registry
         service_type: SERVICE_TYPE,
         // The new state
         current_state: ServiceState::Running,
-        controls_accepted: ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+        controls_accepted: ServiceControlAccept::STOP | notification,
         // Used to report an error when starting or stopping only, otherwise must be zero
         exit_code: ServiceExitCode::Win32(0),
         // Only used for pending states, otherwise must be zero
@@ -693,10 +716,13 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
 
     // Tell the system that the service is running now
     status_handle.set_service_status(next_status)?;
+    uid_probe!("step=registered pre={pre}");
 
     let mut session_id = unsafe { get_current_session(share_rdp()) };
     log::info!("session id {}", session_id);
-    let mut h_process = launch_server(session_id, true).await.unwrap_or(NULL);
+    let mut h_process = launch_server(session_id, true, "boot")
+        .await
+        .unwrap_or(NULL);
     let mut incoming = ipc::new_listener(crate::POSTFIX_SERVICE).await?;
     let mut stored_usid = None;
     let mut restart_after = None;
@@ -712,7 +738,9 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
                 // https://github.com/rustdesk/rustdesk/discussions/10039
                 let count = ipc::get_port_forward_session_count(1000).await.unwrap_or(0);
                 if count == 0 {
-                    h_process = launch_server(session_id, true).await.unwrap_or(NULL);
+                    h_process = launch_server(session_id, true, "console")
+                        .await
+                        .unwrap_or(NULL);
                 }
             }
         }
@@ -733,6 +761,7 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
                     if let Ok(Some(data)) = stream.next_timeout(1000).await {
                         match data {
                             ipc::Data::Close => {
+                                uid_probe!("step=close pending={}", restart_after.is_some());
                                 log::info!("close received");
                                 break;
                             }
@@ -749,8 +778,9 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
                                         );
                                         session_id = usid;
                                         stored_usid = Some(session_id);
-                                        h_process =
-                                            launch_server(session_id, true).await.unwrap_or(NULL);
+                                        h_process = launch_server(session_id, true, "userSid")
+                                            .await
+                                            .unwrap_or(NULL);
                                     }
                                 }
                             }
@@ -777,6 +807,11 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
                             close_sent = true;
                         }
                     }
+                    let old_pid = if h_process.is_null() {
+                        0
+                    } else {
+                        winapi::um::processthreadsapi::GetProcessId(h_process)
+                    };
                     let mut exit_code: DWORD = 0;
                     if h_process.is_null()
                         || (GetExitCodeProcess(h_process, &mut exit_code) == TRUE
@@ -785,10 +820,14 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
                     {
                         if !h_process.is_null() {
                             let ending = GetSystemMetrics(SM_SHUTTINGDOWN) != 0;
+                            uid_probe!(
+                                "step=check old={old_pid} code={exit_code} service={ending} session={session_id}"
+                            );
                             if ending || exit_code == ERROR_SHUTDOWN_IN_PROGRESS {
                                 // Keep handling Close while allowing time for SCM to send Shutdown.
                                 h_process = NULL;
                                 restart_after = Some(Instant::now() + Duration::from_secs(3));
+                                uid_probe!("step=defer old={old_pid} code={exit_code}");
                                 hbb_common::throttled_log!(
                                     Duration::from_secs(1),
                                     info,
@@ -799,8 +838,12 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
                         } else if restart_after.is_some_and(|at| Instant::now() < at) {
                             continue;
                         }
+                        uid_probe!(
+                            "step=permit old={old_pid} resumed={} closeSent={close_sent}",
+                            restart_after.is_some()
+                        );
                         restart_after = None;
-                        match launch_server(session_id, !close_sent).await {
+                        match launch_server(session_id, !close_sent, "watchdog").await {
                             Ok(ptr) => {
                                 if !ptr.is_null() {
                                     hbb_common::throttled_log!(
@@ -829,6 +872,7 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
         unsafe { CloseHandle(h_process) };
     }
 
+    uid_probe!("step=stop pending={}", restart_after.is_some());
     status_handle.set_service_status(ServiceStatus {
         service_type: SERVICE_TYPE,
         current_state: ServiceState::Stopped,
@@ -838,6 +882,7 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
         wait_hint: Duration::default(),
         process_id: None,
     })?;
+    uid_probe!("step=stopped");
 
     Ok(())
 }
@@ -862,8 +907,10 @@ pub(crate) fn prepare_server_start() {
         GetSystemMetrics(SM_SHUTTINGDOWN) != 0
     }) {
         // The service in session 0 may not see shutdown in the user's session.
+        uid_probe!("step=exit code={ERROR_SHUTDOWN_IN_PROGRESS}");
         std::process::exit(ERROR_SHUTDOWN_IN_PROGRESS as i32);
     }
+    uid_probe!("step=allowed");
 }
 
 fn can_start_server(
@@ -871,12 +918,23 @@ fn can_start_server(
     session_ending: impl Fn() -> bool,
 ) -> bool {
     let mut ending = session_ending();
+    uid_probe!("step=preflight ending={ending}");
     let mut write_protected = false;
     for attempt in 0..3 {
         if ending {
             break;
         }
-        match cache_uid() {
+        let read = cache_uid();
+        uid_probe!(
+            "step=read attempt={} ok={} error={}",
+            attempt + 1,
+            matches!(&read, Ok(true)),
+            read.as_ref()
+                .err()
+                .and_then(io::Error::raw_os_error)
+                .unwrap_or(0)
+        );
+        match read {
             Ok(true) => return true,
             Ok(false) => {}
             Err(e) => write_protected |= e.raw_os_error() == Some(ERROR_WRITE_PROTECT as i32),
@@ -885,27 +943,36 @@ fn can_start_server(
             std::thread::sleep(Duration::from_millis(50));
         }
         ending = session_ending();
+        uid_probe!("step=recheck ending={ending} protected={write_protected}");
     }
     if !ending && write_protected {
         log::warn!(
             "[MachineGuid] delaying server startup for 3s pid={} session_ending={ending} write_protected={write_protected}",
             std::process::id(),
         );
+        uid_probe!("step=wait19");
         std::thread::sleep(Duration::from_secs(3));
         ending = session_ending();
+        uid_probe!("step=wake19 ending={ending}");
     }
     if ending {
         log::warn!("[MachineGuid] skipping server startup during session shutdown");
         return false;
     }
     // A persistent registry error alone must not put the service in a respawn loop.
-    if write_protected && !matches!(cache_uid(), Ok(true)) {
-        log::warn!("[MachineGuid] retry failed after ERROR_WRITE_PROTECT, allowing UUID fallback");
+    if write_protected {
+        let retry = cache_uid();
+        uid_probe!("step=retry ok={}", matches!(&retry, Ok(true)));
+        if !matches!(retry, Ok(true)) {
+            log::warn!(
+                "[MachineGuid] retry failed after ERROR_WRITE_PROTECT, allowing UUID fallback"
+            );
+        }
     }
     true
 }
 
-async fn launch_server(session_id: DWORD, close_first: bool) -> ResultType<HANDLE> {
+async fn launch_server(session_id: DWORD, close_first: bool, reason: &str) -> ResultType<HANDLE> {
     if close_first {
         // in case started some elsewhere
         send_close_async("").await.ok();
@@ -914,7 +981,13 @@ async fn launch_server(session_id: DWORD, close_first: bool) -> ResultType<HANDL
         "\"{}\" --server",
         std::env::current_exe()?.to_str().unwrap_or("")
     );
-    launch_privileged_process(session_id, &cmd)
+    let result = launch_privileged_process(session_id, &cmd);
+    let child = match &result {
+        Ok(h) if !h.is_null() => unsafe { winapi::um::processthreadsapi::GetProcessId(*h) },
+        _ => 0,
+    };
+    uid_probe!("step=launch reason={reason} new={child} session={session_id}");
+    result
 }
 
 pub fn launch_privileged_process(session_id: DWORD, cmd: &str) -> ResultType<HANDLE> {
