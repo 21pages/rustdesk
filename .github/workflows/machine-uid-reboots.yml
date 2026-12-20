@@ -1,7 +1,7 @@
-name: Windows service restart after session shutdown
+name: Compare Windows Preshutdown and Shutdown timing
 on:
   push:
-    branches: [ci-machine-uid-write-protect]
+    branches: [ci-windows-preshutdown]
 permissions:
   contents: read
   actions: read
@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
           submodules: recursive
           fetch-depth: 2
-          ref: f45dc8f1231b3d5be77e7c95da5a8be849feee33
+          ref: f6b519c66cfe08fc4cb797b1083cffe1c2c2ae56
       - name: Verify both client revisions
         shell: bash
         run: |
@@ -32,7 +32,7 @@ jobs:
           test "$(git rev-parse HEAD^)" = 7bcbb5f357a02534e8842a29d64e5e1d8e67217b
           test "$(git diff --name-only HEAD^ HEAD)" = src/platform/windows.rs
           git submodule status libs/hbb_common
-          test "$(git rev-parse HEAD)" = f45dc8f1231b3d5be77e7c95da5a8be849feee33
+          test "$(git rev-parse HEAD)" = f6b519c66cfe08fc4cb797b1083cffe1c2c2ae56
           test "$(git -C libs/hbb_common rev-parse HEAD)" = 12bc742cc0d4aa94173f6b27a67f142176d3c4b5
 
       # The Windows-only fix has no FFI changes since the last diagnostic build.
@@ -104,26 +104,6 @@ jobs:
           VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
         run: "$VCPKG_ROOT/vcpkg install --triplet x64-windows-static --x-install-root=$VCPKG_ROOT/installed"
 
-      - name: Enable error 19 only for the disposable guest's fault test
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          path = Path('libs/hbb_common/src/lib.rs')
-          src = path.read_bytes().decode('utf-8')
-          original = '    let id = match machine_uid::get() {'
-          assert src.count(original) == 1
-          path.write_bytes(src.replace(original, r"""
-              let result = if std::path::Path::new(r"C:\RebootTest\inject19").is_file() {
-                  Err(io::Error::from_raw_os_error(19).into())
-              } else {
-                  machine_uid::get()
-              };
-              let id = match result {""").encode('utf-8'))
-          PY
-          git -C libs/hbb_common diff --check
-
       - name: Build the Windows x64 client
         run: |
           python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
@@ -138,7 +118,6 @@ jobs:
           set -euo pipefail
           git restore --source=HEAD^ -- src/platform/windows.rs
           git diff --exit-code HEAD^ -- src/platform/windows.rs src/core_main.rs
-          git -C libs/hbb_common restore -- src/lib.rs
           git -C libs/hbb_common diff --exit-code -- src/lib.rs
           features=$(python3 ./build.py --portable --flutter --skip-portable-pack --hwcodec --vram --print-features)
           cargo test --locked --release --lib --features "$features" platform::windows::tests::machine_uid_ | tee startup-tests.log
@@ -181,7 +160,7 @@ jobs:
       matrix:
         mode: [normal, forced]
     env:
-      REBOOTS: 10
+      REBOOTS: 13
       MODE: ${{ matrix.mode }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -211,20 +190,23 @@ jobs:
           curl -fsSL --retry 2 -o windows.iso https://software-download.microsoft.com/download/pr/19044.1288.211006-0501.21h2_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso
           echo 'e4ab2e3535be5748252a8d5d57539a6e59be8d6726345ee10e7afd2cb89fefb5  windows.iso' | sha256sum -c -
           echo "$SHA256  tools/diagnostic.exe" | sha256sum -c -
-      - name: Compare paired shutdown strategies and test recovery without system shutdown
+      - name: Measure notification, service stop, child launches and reboot time
         run: |
           set -euo pipefail
           export GUEST_MAC="52:54:00:$(openssl rand -hex 3 | sed 's/../&:/g;s/:$//')"
+          sed -i "s/RESTART_MODE/$MODE/g" .github/scripts/machine-uid/probe.ps1
           if [[ "$MODE" == normal ]]; then
             sed -i 's|shutdown.exe /r /f /t 0|shutdown.exe /r /t 0|' .github/scripts/machine-uid/probe.ps1
           fi
           bash .github/scripts/machine-uid/reboot.sh | tee progress.log
           grep -q '^RD COMPLETE' progress.log
-          grep -q '^RD fault .*sameProcess=True .*sameId=True .*passed=True' progress.log
-          grep -q '^RD resume exit=1115 .*alive=True sameId=True' progress.log
-          grep -q '^RD resume exit=0 .*alive=True sameId=True' progress.log
-          test "$(grep -c '^RD group=.*mode=combined' progress.log)" = 5
-          test "$(grep -c '^RD group=.*mode=serviceOnly' progress.log)" = 5
-          grep -q '^RD trace=.*step=check ' progress.log
-          grep -Eq '^RD service=.*shutdown=[1-9]' progress.log
-          ! grep -Eq 'encId=(changed|unknown)|pkFallback=[1-9]|mismatch=[1-9]|regenerated=[1-9]|unreadable=[1-9]' progress.log || exit 1
+          for event in Shutdown Preshutdown; do
+            expected=$(grep -c "^RD group=.*mode=$event " progress.log)
+            observed=$(grep -c "^RD trace=.*step=control event=$event$" progress.log)
+            echo "$event expected=$expected observed=$observed"
+            test "$expected" -eq "$observed"
+          done
+          test "$(grep -c '^RD group=.*mode=Preshutdown ' progress.log)" = 6
+          test "$(grep -c '^RD trace=.*step=stopped$' progress.log)" = "$REBOOTS"
+          ! grep -Eq 'step=close_failed|encId=(changed|unknown)|pkFallback=[1-9]|regenerated=[1-9]|unreadable=[1-9]' progress.log || exit 1
+          ! grep -Eq '^RD readsOK=.*mismatch=[1-9].*round=[1-9]' progress.log || exit 1
