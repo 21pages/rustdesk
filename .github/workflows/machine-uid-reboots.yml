@@ -1,4 +1,4 @@
-name: MachineGuid write protection and service shutdown
+name: MachineGuid startup delay and Windows shutdown
 on:
   push:
     branches: [ci-machine-uid-write-protect]
@@ -22,14 +22,14 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-          ref: 7feb65760e7d193d1faaa7751591e3bfd15af878
+          ref: e08b2a8aa348e255a0302f4b5e554c287ba21841
       - name: Verify both client revisions
         shell: bash
         run: |
           set -euo pipefail
           git log -1 --oneline
           git submodule status libs/hbb_common
-          test "$(git rev-parse HEAD)" = 7feb65760e7d193d1faaa7751591e3bfd15af878
+          test "$(git rev-parse HEAD)" = e08b2a8aa348e255a0302f4b5e554c287ba21841
           test "$(git -C libs/hbb_common rev-parse HEAD)" = 12bc742cc0d4aa94173f6b27a67f142176d3c4b5
 
       # The Windows-only fix has no FFI changes since the last diagnostic build.
@@ -206,7 +206,7 @@ jobs:
           curl -fsSL --retry 2 -o windows.iso https://software-download.microsoft.com/download/pr/19044.1288.211006-0501.21h2_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso
           echo 'e4ab2e3535be5748252a8d5d57539a6e59be8d6726345ee10e7afd2cb89fefb5  windows.iso' | sha256sum -c -
           echo "$SHA256  tools/diagnostic.exe" | sha256sum -c -
-      - name: Check real Windows restarts and force a late read failure in a separate trial
+      - name: Test Windows restarts and persistent preflight error 19 separately
         run: |
           set -euo pipefail
           export GUEST_MAC="52:54:00:$(openssl rand -hex 3 | sed 's/../&:/g;s/:$//')"
@@ -215,6 +215,6 @@ jobs:
           fi
           bash .github/scripts/machine-uid/reboot.sh | tee progress.log
           grep -q '^RD COMPLETE' progress.log
-          grep -q '^RD fault .*blocked=True .*unchanged=True .*recovered=True' progress.log
+          grep -q '^RD fault .*sameProcess=True .*sameId=True .*passed=True' progress.log
           grep -Eq '^RD service=.*shutdown=[1-9]' progress.log
           ! grep -Eq 'encId=(changed|unknown)|pkFallback=[1-9]|mismatch=[1-9]|regenerated=[1-9]|unreadable=[1-9]' progress.log || exit 1

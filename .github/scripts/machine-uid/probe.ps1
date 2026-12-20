@@ -85,8 +85,9 @@ try {
     Report "endingOK=$endingOK endingFailures=$endingFailures error19=$error19 primed=$primed blocked=$blocked"
     $shutdown = Count-Events 'Got service control event: Shutdown'
     $closed = Count-Events 'close received'
-    $guard = Count-Events 'skipping server startup after ERROR_WRITE_PROTECT'
-    Report "service=$round shutdown=$shutdown close=$closed blocked19=$guard"
+    $waitEnding = Count-Events 'delaying server startup .*session_ending=true'
+    $wait19 = Count-Events 'delaying server startup .*write_protected=true'
+    Report "service=$round shutdown=$shutdown close=$closed waitEnding=$waitEnding wait19=$wait19"
     # Keep the guest's UTC timestamps. Serial output arrives only after the next boot.
     Report "clock=$round event=boot at=$($bootTime.ToString('yyyyMMddHHmmssffffff'))"
     if ($round -gt 0) {
@@ -111,6 +112,10 @@ try {
             Report "$prefix event=start role=$($Matches[1]) pid=$($Matches[2]) session=$($Matches[3]) uptime=$($Matches[4]) ending=$($Matches[5])"
         } elseif ($msg -match '^server restarted service_pid=(\d+) server_pid=(\d+) session=(\d+)') {
             Report "$prefix event=launch parent=$($Matches[1]) pid=$($Matches[2]) session=$($Matches[3])"
+        } elseif ($msg -match '^delaying server startup for 3s pid=(\d+) session_ending=(true|false) write_protected=(true|false)') {
+            Report "$prefix event=delay pid=$($Matches[1]) ending=$($Matches[2]) protected=$($Matches[3])"
+        } elseif ($msg -match '^skipping server startup') {
+            Report "$prefix event=skip"
         } elseif ($msg -match '^read (ok|failed) pid=(\d+) uptime_ms=(\d+) session_ending=(true|false).*caller=server_start') {
             Report "$prefix event=initial result=$($Matches[1]) pid=$($Matches[2]) uptime=$($Matches[3]) ending=$($Matches[4])"
         }
@@ -137,32 +142,48 @@ try {
         if (!$servicePid -or $old.Count -ne 1 -or $compare -ne 'same') { throw 'missing baseline server' }
         $hash = (Get-FileHash $conf).Hash
         $baseline = @(Get-ServerEvents)
-        $blocked = $false
+        # Only the startup preflight sees this fault. Leave the normal UUID path intact.
+        $delayPattern = 'delaying server startup for 3s pid=(\d+) session_ending=false write_protected=true'
+        $stage = 'fault-delay'
         try {
             New-Item -ItemType File -Path $marker | Out-Null
             $result = Invoke-CimMethod -InputObject $old[0] -MethodName Terminate -Arguments @{Reason=[uint32]0}
             if ($result.ReturnValue -ne 0) { throw 'could not end guest test process' }
-            $stage = 'fault-guard'
-            for ($i = 0; $i -lt 30; $i++) {
-                Start-Sleep -Milliseconds 300
+            $unchanged = $false
+            for ($i = 0; $i -lt 50; $i++) {
+                Start-Sleep -Milliseconds 250
                 $delta = @(Get-ServerEvents | Where-Object { $baseline -cnotcontains $_ })
-                $hits = @($delta -match 'skipping server startup after ERROR_WRITE_PROTECT').Count
-                $failed19 = @($delta -match 'read failed .*session_ending=false caller=server_start os_error=Some\(19\)').Count
-                $blocked = $hits -gt 0 -and $failed19 -gt 0
-                if ($blocked) { break }
+                $delays = @($delta -match $delayPattern)
+                $released = @($delta -match 'retry failed after ERROR_WRITE_PROTECT, allowing UUID fallback')
+                if ($delays.Count -and !$released.Count) { $unchanged = (Get-FileHash $conf).Hash -eq $hash }
+                if ($released.Count -and ($delta -match 'start --server with user')) { break }
             }
-            $unchanged = (Get-FileHash $conf).Hash -eq $hash
-            $continued = @($delta -match 'start --server with user|replacing unreadable enc_id|sent RegisterPk with uuid=public_key').Count
+            Start-Sleep -Seconds 3
+            $stage = 'fault-recovery'
+            $delta = @(Get-ServerEvents | Where-Object { $baseline -cnotcontains $_ })
+            $delays = @($delta -match $delayPattern)
+            $released = @($delta -match 'retry failed after ERROR_WRITE_PROTECT, allowing UUID fallback')
+            $started = @($delta -match 'process start role=server').Count
+            $entered = @($delta -match 'start --server with user').Count
+            $failed19 = @($delta -match 'read failed .*session_ending=false caller=server_start os_error=Some\(19\)').Count
+            $blocked = @($delta -match 'skipping server startup|replacing unreadable enc_id|sent RegisterPk with uuid=public_key').Count
+            Report "faultCounts delays=$($delays.Count) releases=$($released.Count) starts=$started entered=$entered error19=$failed19 blocked=$blocked"
+            if ($delays.Count -ne 1 -or $released.Count -ne 1) { throw 'missing or repeated delay' }
+            $waitingPid = [int][regex]::Match($delays[0],$delayPattern).Groups[1].Value
+            $replacement = @(Get-Servers)
+            $sameProcess = $replacement.Count -eq 1 -and $replacement[0].ProcessId -eq $waitingPid -and $waitingPid -ne $old[0].ProcessId
+            $sameId = (Select-String -Path $conf -Pattern '^enc_id\s*=' | Select-Object -First 1).Line -ceq (Get-Content "$state\first")
+            function Get-LogTime([string]$line) {
+                $time = [regex]::Match($line,'^\[([0-9-]+ [0-9:.]+)').Groups[1].Value
+                return [datetime]::Parse($time,[Globalization.CultureInfo]::InvariantCulture)
+            }
+            $elapsed = [math]::Round(((Get-LogTime $released[0]) - (Get-LogTime $delays[0])).TotalMilliseconds)
+            $passed = $sameProcess -and $sameId -and $unchanged -and $started -eq 1 -and $entered -eq 1 -and $failed19 -gt 0 -and !$blocked -and $elapsed -ge 2950 -and $elapsed -lt 6000
+            Report "fault pid=$waitingPid delayMs=$elapsed sameProcess=$sameProcess unchangedDuringWait=$unchanged sameId=$sameId passed=$passed"
+            if (!$passed) { throw 'persistent preflight error caused a restart or unexpected write' }
         } finally {
             Remove-Item $marker -ErrorAction SilentlyContinue
         }
-        $stage = 'fault-recovery'
-        Start-Sleep -Seconds 6
-        $replacement = @(Get-Servers)
-        $recovered = $replacement.Count -eq 1 -and $replacement[0].ProcessId -ne $old[0].ProcessId
-        $sameId = (Select-String -Path $conf -Pattern '^enc_id\s*=' | Select-Object -First 1).Line -ceq (Get-Content "$state\first")
-        Report "fault hits=$hits failed19FlagZero=$failed19 blocked=$blocked continued=$continued unchanged=$unchanged sameId=$sameId recovered=$recovered"
-        if (!$blocked -or $continued -or !$unchanged -or !$sameId -or !$recovered) { throw 'fault test failed' }
         Report 'COMPLETE'
     } else {
         $stage = 'restart'
