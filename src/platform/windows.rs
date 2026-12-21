@@ -784,6 +784,16 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
                     {
                         match launch_server(session_id, !close_sent).await {
                             Ok(ptr) => {
+                                if !ptr.is_null() {
+                                    hbb_common::throttled_log!(
+                                        Duration::from_secs(1),
+                                        info,
+                                        "[MachineGuid] server restarted service_pid={} server_pid={} session={session_id} previous_exit={:?} close_sent={close_sent}",
+                                        std::process::id(),
+                                        winapi::um::processthreadsapi::GetProcessId(ptr),
+                                        (!h_process.is_null()).then_some(exit_code),
+                                    );
+                                }
                                 h_process = ptr;
                             }
                             Err(err) => {
@@ -812,6 +822,21 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
     })?;
 
     Ok(())
+}
+
+pub(crate) fn log_machine_uid_start(log_name: &str) {
+    let role = match log_name {
+        "server" | "service" | "tray" | "cm" | "portable-service" => log_name,
+        "" => "ui",
+        _ => "other",
+    };
+    log::info!(
+        "[MachineGuid] process start role={role} pid={} session={:?} uptime_ms={} session_ending={}",
+        std::process::id(),
+        get_current_process_session_id(),
+        unsafe { winapi::um::sysinfoapi::GetTickCount64() },
+        unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 },
+    );
 }
 
 pub(crate) fn prepare_server_start() -> bool {
@@ -845,8 +870,15 @@ fn can_start_server(
         // Give Windows a chance to stop this process before public-key fallback
         // can replace the ID. Wait only once so a persistent registry error
         // cannot block startup indefinitely.
+        log::warn!(
+            "[MachineGuid] delaying server startup for 3s pid={} session_ending={ending} write_protected={write_protected}",
+            std::process::id(),
+        );
         std::thread::sleep(Duration::from_secs(3));
         ending = session_ending();
+    }
+    if ending {
+        log::warn!("[MachineGuid] skipping server startup during session shutdown");
     }
     !ending
 }
