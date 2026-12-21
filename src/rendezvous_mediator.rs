@@ -1315,6 +1315,8 @@ impl RendezvousMediator {
         let pk = Config::get_key_pair().1;
         let uuid = hbb_common::get_uuid();
         let id = Config::get_id();
+        #[cfg(windows)]
+        let uuid_is_pk = uuid == pk;
         msg_out.set_register_pk(RegisterPk {
             id,
             uuid: uuid.into(),
@@ -1324,6 +1326,15 @@ impl RendezvousMediator {
         });
         socket.send(&msg_out).await?;
         SENT_REGISTER_PK.store(true, Ordering::SeqCst);
+        #[cfg(windows)]
+        if uuid_is_pk {
+            hbb_common::throttled_log!(
+                Duration::from_secs(5),
+                warn,
+                "[MachineGuid] sent RegisterPk with uuid=public_key pid={}",
+                std::process::id(),
+            );
+        }
         Ok(())
     }
 
