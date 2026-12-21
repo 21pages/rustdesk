@@ -681,8 +681,7 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
         service_type: SERVICE_TYPE,
         // The new state
         current_state: ServiceState::Running,
-        // Accept stop events when running
-        controls_accepted: ServiceControlAccept::STOP,
+        controls_accepted: ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
         // Used to report an error when starting or stopping only, otherwise must be zero
         exit_code: ServiceExitCode::Win32(0),
         // Only used for pending states, otherwise must be zero
@@ -813,6 +812,50 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
     })?;
 
     Ok(())
+}
+
+pub(crate) fn prepare_server_start() -> bool {
+    can_start_server(hbb_common::try_cache_machine_uid, || unsafe {
+        GetSystemMetrics(SM_SHUTTINGDOWN) != 0
+    })
+}
+
+fn can_start_server(
+    mut cache_uid: impl FnMut() -> io::Result<bool>,
+    session_ending: impl Fn() -> bool,
+) -> bool {
+    let mut ending = session_ending();
+    let mut write_protected = false;
+    for attempt in 0..3 {
+        if ending {
+            break;
+        }
+        match cache_uid() {
+            Ok(true) => return true,
+            Ok(false) => {}
+            Err(e) => write_protected |= e.raw_os_error() == Some(ERROR_WRITE_PROTECT as i32),
+        }
+        if attempt < 2 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        ending = session_ending();
+    }
+    if !ending && write_protected {
+        // Reboot tests saw ERROR_WRITE_PROTECT with SM_SHUTTINGDOWN clear.
+        // Give Windows a chance to stop this process before public-key fallback
+        // can replace the ID. Wait only once so a persistent registry error
+        // cannot block startup indefinitely.
+        log::warn!(
+            "[MachineGuid] delaying server startup for 3s pid={} session_ending={ending} write_protected={write_protected}",
+            std::process::id(),
+        );
+        std::thread::sleep(Duration::from_secs(3));
+        ending = session_ending();
+    }
+    if ending {
+        log::warn!("[MachineGuid] skipping server startup during session shutdown");
+    }
+    !ending
 }
 
 async fn launch_server(session_id: DWORD, close_first: bool) -> ResultType<HANDLE> {
@@ -5013,6 +5056,29 @@ pub(super) fn get_pids_with_first_arg_by_wmic<S1: AsRef<str>, S2: AsRef<str>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn machine_uid_shutdown_skips_start_without_delay() {
+        let start = Instant::now();
+        assert!(!can_start_server(|| Ok(true), || true));
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn machine_uid_persistent_write_protection_allows_start_after_delay() {
+        let start = Instant::now();
+        let protected = || Err(io::Error::from_raw_os_error(19));
+        assert!(can_start_server(protected, || false));
+        assert!(start.elapsed() >= Duration::from_secs(3));
+    }
+
+    #[test]
+    fn machine_uid_transient_or_unrelated_errors_allow_start() {
+        let mut reads = [Err(io::Error::from_raw_os_error(19)), Ok(false), Ok(true)].into_iter();
+        assert!(can_start_server(|| reads.next().unwrap(), || false));
+        let denied = || Err(io::Error::from_raw_os_error(5));
+        assert!(can_start_server(denied, || false));
+    }
 
     #[test]
     fn vbs_files_use_utf16le_with_bom_and_crlf() {
