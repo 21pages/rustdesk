@@ -9,6 +9,8 @@ jobs:
   verify:
     runs-on: windows-2022
     timeout-minutes: 45
+    outputs:
+      sha256: ${{ steps.hash.outputs.sha256 }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -43,19 +45,74 @@ jobs:
           if ($LASTEXITCODE) { throw 'hbb_common did not build' }
           $winreg = Get-ChildItem target/debug/deps/libwinreg-*.rlib | Select-Object -First 1
           if (!$winreg) { throw 'Missing winreg library' }
-          rustc --edition 2021 -C target-feature=+crt-static -L dependency=target/debug/deps --extern hbb_common=target/debug/libhbb_common.rlib --extern "winreg=$($winreg.FullName)" ../.github/scripts/machine-uid/verify.rs -o ../verify.exe
+          # Forward cargo build-script search paths to the independent rustc invocation.
+          $native = @(Get-Content target/debug/build/*/output | ForEach-Object {
+            if ($_ -match '^cargo::?rustc-link-search=(?:native=)?(.+)$') { "-Lnative=$($Matches[1])" }
+          } | Sort-Object -Unique)
+          if (!$native) { throw 'Missing native library paths' }
+          rustc @native --edition 2021 -C target-feature=+crt-static -L dependency=target/debug/deps --extern hbb_common=target/debug/libhbb_common.rlib --extern "winreg=$($winreg.FullName)" ../.github/scripts/machine-uid/verify.rs -o ../verify.exe
           if ($LASTEXITCODE) { throw 'Test program did not link' }
           git -C libs/hbb_common diff --exit-code HEAD
       - name: Check real reads, isolated registry values and recovery in separate processes
         run: |
-          foreach ($mode in 'warm', 'reverse', 'recover', 'parallel') {
+          foreach ($mode in 'warm', 'reverse', 'recover', 'empty-existing', 'parallel') {
             & ./verify.exe $mode
             if ($LASTEXITCODE) { throw "Failed $mode" }
           }
-          Get-FileHash verify.exe | Format-List
+      - id: hash
+        shell: bash
+        run: echo "sha256=$(sha256sum verify.exe | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: hbb-uid-probe
           path: verify.exe
           retention-days: 2
           if-no-files-found: error
+
+  reboot:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      REBOOTS: 3
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/scripts/machine-uid/
+      - name: Check the guest script before installing Windows
+        shell: pwsh
+        run: |
+          $script = (Get-Content .github/scripts/machine-uid/verify-reboot.ps1 -Raw).Replace('REBOOTS', $env:REBOOTS)
+          [void][scriptblock]::Create($script)
+      - name: Prepare disposable Windows VM
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils acl genisoimage mtools tesseract-ocr tesseract-ocr-eng > /dev/null
+          sudo setfacl -m u:"$(whoami)":rw /dev/kvm
+      - name: Download the Windows probe
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: hbb-uid-probe
+          path: tools
+      - name: Verify Microsoft evaluation media and test program
+        env:
+          SHA256: ${{ needs.verify.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 -o windows.iso https://software-download.microsoft.com/download/pr/19044.1288.211006-0501.21h2_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso
+          echo 'e4ab2e3535be5748252a8d5d57539a6e59be8d6726345ee10e7afd2cb89fefb5  windows.iso' | sha256sum -c -
+          echo "$SHA256  tools/verify.exe" | sha256sum -c -
+      - name: Check cold and warm cache on real Windows restarts
+        run: |
+          set -euo pipefail
+          export GUEST_MAC="52:54:00:$(openssl rand -hex 3 | sed 's/../&:/g;s/:$//')"
+          cp .github/scripts/machine-uid/{verify-reboot,probe}.ps1
+          bash .github/scripts/machine-uid/reboot.sh | tee progress.log
+          grep -q '^RD COMPLETE' progress.log
+          test "$(grep -c '^RD restart=.* event=1074$' progress.log)" = "$REBOOTS"
+          test "$(grep -c '^RD result=.* mode=cold raw=19 returned=19 cached=false same=false passed=true ' progress.log)" = "$REBOOTS"
+          test "$(grep -c '^RD result=.* mode=warm raw=19 returned=0 cached=true same=true passed=true ' progress.log)" = "$REBOOTS"

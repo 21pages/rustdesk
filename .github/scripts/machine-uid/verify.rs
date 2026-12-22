@@ -1,4 +1,4 @@
-use hbb_common::{get_uuid, machine_uid, try_cache_machine_uid};
+use hbb_common::{get_uuid, log, machine_uid, try_cache_machine_uid};
 use std::{
     error::Error,
     fs::OpenOptions,
@@ -28,6 +28,21 @@ fn map_local_machine(root: Option<&RegKey>) -> io::Result<()> {
     Ok(())
 }
 
+struct Warnings(std::sync::Mutex<Vec<String>>);
+static WARNINGS: Warnings = Warnings(std::sync::Mutex::new(Vec::new()));
+
+impl log::Log for Warnings {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+    fn log(&self, record: &log::Record) {
+        if record.level() == log::Level::Warn {
+            self.0.lock().unwrap().push(record.args().to_string());
+        }
+    }
+    fn flush(&self) {}
+}
+
 fn cache_tests(mode: &str) -> Result<()> {
     let original = machine_uid::get()?;
     assert!(!original.is_empty());
@@ -38,13 +53,44 @@ fn cache_tests(mode: &str) -> Result<()> {
 
     let run = std::panic::catch_unwind(|| -> Result<()> {
         match mode {
+            "empty-existing" => {
+                let (key, _) = root.create_subkey(r"SOFTWARE\Microsoft\Cryptography")?;
+                key.set_value("MachineGuid", &"")?;
+                map_local_machine(Some(&root))?;
+                assert!(machine_uid::get()?.is_empty());
+                assert!(get_uuid().is_empty());
+                map_local_machine(None)?;
+                assert!(machine_uid::get()? == original);
+                assert!(!try_cache_machine_uid()?);
+                assert!(get_uuid().is_empty());
+                println!(
+                    "PASS preexisting empty get_uuid cache stays empty after registry recovery"
+                );
+                return Ok(());
+            }
             "recover" => {
+                log::set_logger(&WARNINGS).unwrap();
+                log::set_max_level(log::LevelFilter::Warn);
                 map_local_machine(Some(&root))?;
                 let err = try_cache_machine_uid().unwrap_err();
                 assert_eq!(err.kind(), io::ErrorKind::NotFound);
                 assert_eq!(err.raw_os_error(), Some(2));
                 println!("PASS missing registry key -> original Windows error 2");
                 let (key, _) = root.create_subkey(r"SOFTWARE\Microsoft\Cryptography")?;
+                assert_eq!(try_cache_machine_uid().unwrap_err().raw_os_error(), Some(2));
+                assert_eq!(WARNINGS.0.lock().unwrap().len(), 1);
+                thread::sleep(Duration::from_millis(5100));
+                assert_eq!(try_cache_machine_uid().unwrap_err().raw_os_error(), Some(2));
+                {
+                    let logs = WARNINGS.0.lock().unwrap();
+                    assert_eq!(logs.len(), 2);
+                    assert!(
+                        logs[0].contains("Failed to get machine uid")
+                            && logs[0].contains("os error 2")
+                    );
+                    assert!(logs[1].ends_with("(x2)"));
+                }
+                println!("PASS missing registry value -> Windows error 2 and 5 s warning throttle");
                 for value in ["", "  \t "] {
                     key.set_value("MachineGuid", &value)?;
                     assert!(machine_uid::get()?.is_empty());
