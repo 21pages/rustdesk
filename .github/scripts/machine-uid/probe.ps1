@@ -124,8 +124,8 @@ try {
             Report "$prefix event=start role=$($Matches[1]) pid=$($Matches[2]) session=$($Matches[3]) uptime=$($Matches[4]) ending=$($Matches[5])"
         } elseif ($msg -match '^server restarted service_pid=(\d+) server_pid=(\d+) session=(\d+)') {
             Report "$prefix event=launch parent=$($Matches[1]) pid=$($Matches[2]) session=$($Matches[3])"
-        } elseif ($msg -match '^delaying server startup for 3s pid=(\d+) session_ending=(true|false) write_protected=(true|false)') {
-            Report "$prefix event=delay pid=$($Matches[1]) ending=$($Matches[2]) protected=$($Matches[3])"
+        } elseif ($msg -match '^delaying server startup for (\d+)s pid=(\d+) session_ending=(true|false) write_protected=(true|false)') {
+            Report "$prefix event=delay pid=$($Matches[2]) ending=$($Matches[3]) protected=$($Matches[4]) seconds=$($Matches[1])"
         } elseif ($msg -match '^skipping server startup') {
             Report "$prefix event=skip"
         } elseif ($msg -match '^read (ok|failed) pid=(\d+) uptime_ms=(\d+) session_ending=(true|false).*caller=server_start') {
