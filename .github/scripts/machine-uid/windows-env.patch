@@ -1,3 +1,16 @@
+--- a/src/core_main.rs
++++ b/src/core_main.rs
+@@ -395,9 +395,7 @@
+             return None;
+         } else if args[0] == "--server" {
+             #[cfg(windows)]
+-            if !crate::platform::windows::prepare_server_start() {
+-                return None;
+-            }
++            crate::platform::windows::prepare_server_start();
+             log::info!("start --server with user {}", crate::username());
+             #[cfg(target_os = "linux")]
+             {
 --- a/src/platform/windows.rs
 +++ b/src/platform/windows.rs
 @@ -546,7 +546,28 @@
@@ -29,82 +42,97 @@
      if let Err(e) = run_service(arguments) {
          log::error!("run_service failed: {}", e);
      }
-@@ -815,14 +836,19 @@
+@@ -814,51 +835,18 @@
+     Ok(())
  }
 
- pub(crate) fn prepare_server_start() -> bool {
+-pub(crate) fn prepare_server_start() -> bool {
 -    can_start_server(hbb_common::try_cache_machine_uid, || unsafe {
 -        GetSystemMetrics(SM_SHUTTINGDOWN) != 0
 -    })
+-}
+-
+-fn can_start_server(
+-    mut cache_uid: impl FnMut() -> io::Result<bool>,
+-    session_ending: impl Fn() -> bool,
+-) -> bool {
+-    let mut ending = session_ending();
+-    let mut write_protected = false;
+-    for attempt in 0..3 {
+-        if ending {
+-            break;
+-        }
+-        match cache_uid() {
+-            Ok(true) => return true,
+-            Ok(false) => {}
+-            Err(e) => write_protected |= e.raw_os_error() == Some(ERROR_WRITE_PROTECT as i32),
+-        }
+-        if attempt < 2 {
+-            std::thread::sleep(Duration::from_millis(50));
+-        }
+-        ending = session_ending();
+-    }
+-    if !ending && write_protected {
+-        // Late in shutdown, reads can fail with ERROR_WRITE_PROTECT while
+-        // SM_SHUTTINGDOWN is clear. In 30 real Windows reboots in CI, the
+-        // longest gap from the last successful --server MachineGuid read to
+-        // the service receiving Shutdown was 2.76 s. No startup read hit error 19.
+-        // Allow roughly twice that gap for slower shutdowns before public-key
+-        // fallback can replace the ID. Wait only once in case the error persists.
+-        const DELAY_SECS: u64 = 6;
+-        log::warn!(
+-            "[MachineGuid] delaying server startup for {DELAY_SECS}s pid={} session_ending={ending} write_protected={write_protected}",
+-            std::process::id(),
+-        );
+-        std::thread::sleep(Duration::from_secs(DELAY_SECS));
+-        ending = session_ending();
+-    }
+-    if ending {
+-        log::warn!("[MachineGuid] skipping server startup during session shutdown");
+-    }
+-    !ending
++pub(crate) fn prepare_server_start() {
 +    let inherited = std::env::var(SERVICE_MACHINE_UID_ENV).ok();
 +    std::env::remove_var(SERVICE_MACHINE_UID_ENV);
-+    can_start_server(
-+        hbb_common::try_cache_machine_uid,
-+        || unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 },
-+        || inherited.is_some_and(|uid| is_root() && hbb_common::cache_machine_uid(uid)),
-+    )
++
++    if hbb_common::try_cache_machine_uid() {
++        return;
++    }
++    if let Some(uid) = inherited {
++        if is_root() && hbb_common::cache_machine_uid(uid) {
++            log::warn!("[MachineGuid] using service cache after failed local read");
++        }
++    }
  }
 
- fn can_start_server(
-     mut cache_uid: impl FnMut() -> io::Result<bool>,
-     session_ending: impl Fn() -> bool,
-+    use_service_uid: impl FnOnce() -> bool,
- ) -> bool {
-     let mut ending = session_ending();
-     let mut write_protected = false;
-@@ -839,6 +865,10 @@
-             std::thread::sleep(Duration::from_millis(50));
-         }
-         ending = session_ending();
-+    }
-+    if !ending && use_service_uid() {
-+        log::warn!("[MachineGuid] using service cache after failed local reads");
-+        return true;
-     }
-     if !ending && write_protected {
-         // Late in shutdown, reads can fail with ERROR_WRITE_PROTECT while
-@@ -5063,7 +5093,11 @@
+ async fn launch_server(session_id: DWORD, close_first: bool) -> ResultType<HANDLE> {
+@@ -5061,29 +5049,6 @@
+     use super::*;
+
      #[test]
-     fn machine_uid_shutdown_skips_start_without_delay() {
-         let start = Instant::now();
+-    fn machine_uid_shutdown_skips_start_without_delay() {
+-        let start = Instant::now();
 -        assert!(!can_start_server(|| Ok(true), || true));
-+        assert!(!can_start_server(
-+            || Ok(true),
-+            || true,
-+            || panic!("session ending"),
-+        ));
-         assert!(start.elapsed() < Duration::from_secs(3));
-     }
-
-@@ -5071,16 +5105,28 @@
-     fn machine_uid_persistent_write_protection_allows_start_after_delay() {
-         let start = Instant::now();
-         let protected = || Err(io::Error::from_raw_os_error(19));
+-        assert!(start.elapsed() < Duration::from_secs(3));
+-    }
+-
+-    #[test]
+-    fn machine_uid_persistent_write_protection_allows_start_after_delay() {
+-        let start = Instant::now();
+-        let protected = || Err(io::Error::from_raw_os_error(19));
 -        assert!(can_start_server(protected, || false));
-+        assert!(can_start_server(protected, || false, || false));
-         assert!(start.elapsed() >= Duration::from_secs(6));
-+    }
-+
-+    #[test]
-+    fn machine_uid_service_cache_avoids_write_protection_delay() {
-+        let start = Instant::now();
-+        let protected = || Err(io::Error::from_raw_os_error(19));
-+        assert!(can_start_server(protected, || false, || true));
-+        assert!(start.elapsed() < Duration::from_secs(3));
-     }
-
-     #[test]
-     fn machine_uid_transient_or_unrelated_errors_allow_start() {
-         let mut reads = [Err(io::Error::from_raw_os_error(19)), Ok(false), Ok(true)].into_iter();
+-        assert!(start.elapsed() >= Duration::from_secs(6));
+-    }
+-
+-    #[test]
+-    fn machine_uid_transient_or_unrelated_errors_allow_start() {
+-        let mut reads = [Err(io::Error::from_raw_os_error(19)), Ok(false), Ok(true)].into_iter();
 -        assert!(can_start_server(|| reads.next().unwrap(), || false));
-+        assert!(can_start_server(
-+            || reads.next().unwrap(),
-+            || false,
-+            || panic!("local read succeeded"),
-+        ));
-         let denied = || Err(io::Error::from_raw_os_error(5));
+-        let denied = || Err(io::Error::from_raw_os_error(5));
 -        assert!(can_start_server(denied, || false));
-+        assert!(can_start_server(denied, || false, || false));
-     }
-
-     #[test]
+-    }
+-
+-    #[test]
+     fn vbs_files_use_utf16le_with_bom_and_crlf() {
+         const EXPECTED: &[u8] = &[0xFF, 0xFE, b'a', 0, b'\r', 0, b'\n', 0, b'b', 0];
+         let tip = format!("vbs_encoding_{}", uuid::Uuid::new_v4().simple());

@@ -12,13 +12,6 @@ use winreg::{
     RegKey,
 };
 
-// From winapi 0.3.9. The standalone probe has no dependency on RustDesk UI features.
-#[link(name = "user32")]
-extern "system" {
-    fn GetSystemMetrics(index: i32) -> i32;
-}
-const SM_SHUTTINGDOWN: i32 = 0x2000;
-const ERROR_WRITE_PROTECT: u32 = 19;
 extern "C" {
     fn is_local_system() -> i32;
 }
@@ -85,22 +78,23 @@ fn cache_tests(mode: &str) -> Result<()> {
                 prepare_service_machine_uid();
                 assert!(std::env::var_os(SERVICE_MACHINE_UID_ENV).is_none());
                 std::env::set_var(SERVICE_MACHINE_UID_ENV, &original);
-                assert!(prepare_server_start());
+                prepare_server_start();
                 assert!(std::env::var_os(SERVICE_MACHINE_UID_ENV).is_none());
-                assert_eq!(try_cache_machine_uid().unwrap_err().raw_os_error(), Some(2));
+                assert!(!try_cache_machine_uid());
                 map_local_machine(None)?;
                 std::env::set_var(SERVICE_MACHINE_UID_ENV, uuid::Uuid::new_v4().to_string());
-                assert!(prepare_server_start());
+                prepare_server_start();
                 assert!(std::env::var_os(SERVICE_MACHINE_UID_ENV).is_none());
                 assert!(get_uuid() == original.as_bytes());
                 println!("PASS failed service read clears stale value, non-SYSTEM ignores inherited UID, local wins");
             }
             "startup" => {
                 map_local_machine(Some(&root))?;
-                assert_eq!(try_cache_machine_uid().unwrap_err().raw_os_error(), Some(2));
-                assert!(prepare_server_start());
+                assert!(!try_cache_machine_uid());
+                prepare_server_start();
+                assert!(!try_cache_machine_uid());
                 map_local_machine(None)?;
-                assert!(prepare_server_start());
+                prepare_server_start();
                 assert!(get_uuid() == original.as_bytes());
                 println!("PASS client startup on Windows error 2, followed by a normal read");
             }
@@ -112,7 +106,7 @@ fn cache_tests(mode: &str) -> Result<()> {
                 assert!(get_uuid().is_empty());
                 map_local_machine(None)?;
                 assert!(machine_uid::get()? == original);
-                assert!(!try_cache_machine_uid()?);
+                assert!(!try_cache_machine_uid());
                 assert!(get_uuid().is_empty());
                 println!(
                     "PASS preexisting empty get_uuid cache stays empty after registry recovery"
@@ -123,15 +117,19 @@ fn cache_tests(mode: &str) -> Result<()> {
                 log::set_logger(&WARNINGS).unwrap();
                 log::set_max_level(log::LevelFilter::Warn);
                 map_local_machine(Some(&root))?;
-                let err = try_cache_machine_uid().unwrap_err();
-                assert_eq!(err.kind(), io::ErrorKind::NotFound);
-                assert_eq!(err.raw_os_error(), Some(2));
-                println!("PASS missing registry key -> original Windows error 2");
+                let err = machine_uid::get().unwrap_err();
+                assert_eq!(
+                    err.downcast_ref::<io::Error>()
+                        .and_then(io::Error::raw_os_error),
+                    Some(2)
+                );
+                assert!(!try_cache_machine_uid());
+                println!("PASS missing registry key -> Windows error 2, cache returns false");
                 let (key, _) = root.create_subkey(r"SOFTWARE\Microsoft\Cryptography")?;
-                assert_eq!(try_cache_machine_uid().unwrap_err().raw_os_error(), Some(2));
+                assert!(!try_cache_machine_uid());
                 assert_eq!(WARNINGS.0.lock().unwrap().len(), 1);
                 thread::sleep(Duration::from_millis(5100));
-                assert_eq!(try_cache_machine_uid().unwrap_err().raw_os_error(), Some(2));
+                assert!(!try_cache_machine_uid());
                 {
                     let logs = WARNINGS.0.lock().unwrap();
                     assert_eq!(logs.len(), 2);
@@ -145,17 +143,17 @@ fn cache_tests(mode: &str) -> Result<()> {
                 for value in ["", "  \t "] {
                     key.set_value("MachineGuid", &value)?;
                     assert!(machine_uid::get()?.is_empty());
-                    assert!(!try_cache_machine_uid()?);
+                    assert!(!try_cache_machine_uid());
                 }
-                println!("PASS empty and whitespace -> Ok(false)");
+                println!("PASS empty and whitespace -> false");
                 map_local_machine(None)?;
-                assert!(try_cache_machine_uid()?);
+                assert!(try_cache_machine_uid());
                 assert!(get_uuid() == original.as_bytes());
                 println!(
                     "PASS same process recovered real MachineGuid after error and empty values"
                 );
             }
-            "warm" => assert!(try_cache_machine_uid()?),
+            "warm" => assert!(try_cache_machine_uid()),
             "reverse" => assert!(get_uuid() == original.as_bytes()),
             "parallel" => {
                 let barrier = std::sync::Barrier::new(8);
@@ -163,7 +161,7 @@ fn cache_tests(mode: &str) -> Result<()> {
                     for _ in 0..8 {
                         scope.spawn(|| {
                             barrier.wait();
-                            assert!(try_cache_machine_uid().unwrap());
+                            assert!(try_cache_machine_uid());
                             assert!(get_uuid() == original.as_bytes());
                         });
                     }
@@ -174,7 +172,7 @@ fn cache_tests(mode: &str) -> Result<()> {
         }
         map_local_machine(Some(&root))?;
         assert!(machine_uid::get().map_or(true, |v| v.is_empty()));
-        assert!(try_cache_machine_uid()?);
+        assert!(try_cache_machine_uid());
         assert!(get_uuid() == original.as_bytes());
         map_local_machine(None)?;
         assert!(machine_uid::get()? == original);
@@ -212,7 +210,7 @@ fn watch(mode: &str, path: &str) -> Result<()> {
     if warm {
         // A valid but different fallback must never outrank a successful local read.
         std::env::set_var(SERVICE_MACHINE_UID_ENV, uuid::Uuid::new_v4().to_string());
-        assert!(prepare_server_start());
+        prepare_server_start();
         assert!(std::env::var_os(SERVICE_MACHINE_UID_ENV).is_none());
         assert!(get_uuid() == expected.as_bytes());
         assert!(Command::new(std::env::current_exe()?)
@@ -229,11 +227,11 @@ fn watch(mode: &str, path: &str) -> Result<()> {
                 .downcast_ref::<io::Error>()
                 .and_then(io::Error::raw_os_error);
             let since = Instant::now();
-            let allowed = warm || prepare_server_start();
+            if !warm {
+                prepare_server_start();
+            }
             let cleared = std::env::var_os(SERVICE_MACHINE_UID_ENV).is_none();
-            let same = allowed
-                && matches!(try_cache_machine_uid(), Ok(true))
-                && get_uuid() == expected.as_bytes();
+            let same = try_cache_machine_uid() && get_uuid() == expected.as_bytes();
             let service = WARNINGS
                 .0
                 .lock()

@@ -59,7 +59,7 @@ jobs:
             sed -n '/^    BOOL is_local_system()/,/^    }/p' client/src/platform/windows.cc
             echo '}'
           } > system.cpp
-          sha256sum client/src/platform/windows.rs client/libs/hbb_common/src/lib.rs
+          sha256sum client/src/core_main.rs client/src/platform/windows.rs client/libs/hbb_common/src/lib.rs
       - name: Build RustDesk LocalSystem check
         shell: cmd
         run: |
