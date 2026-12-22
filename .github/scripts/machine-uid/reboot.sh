@@ -7,7 +7,7 @@ sed "s/LOGONS/$((REBOOTS+3))/g;s/GUESTPASSWORD/Aa9$(openssl rand -hex 16)/g" "$b
 qemu-img create -q -f qcow2 guest.qcow2 48G
 touch serial.txt
 qemu-system-x86_64 -machine pc,accel=kvm -cpu host,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time \
-  -smp 4 -m 6G -rtc base=utc -boot order=c,once=d -display none -vga std \
+  -smp 1 -m 6G -rtc base=utc -boot order=c,once=d -display none -vga std \
   -drive file=guest.qcow2,format=qcow2,if=ide,index=0,cache=writeback \
   -drive file=windows.iso,media=cdrom,if=ide,index=2,readonly=on \
   -drive file=tools.iso,media=cdrom,if=ide,index=3,readonly=on \
