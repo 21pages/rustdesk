@@ -46,6 +46,7 @@ try {
     $servers = @(Get-CimInstance Win32_Process -Filter "Name='rustdesk.exe' AND ParentProcessId=$servicePid" |
         Where-Object { $_.CommandLine -match '\s--server\s*$' })
     Report "live=$round servicePid=$servicePid servers=$($servers.Count)"
+    $serverPid = if ($servers.Count -eq 1) { $servers[0].ProcessId } else { 0 }
     $stored = Select-String -Path "$data\config\RustDesk.toml" -Pattern '^enc_id\s*=' -ErrorAction SilentlyContinue | Select-Object -First 1
     $compare = 'unknown'
     if ($stored -and $stored.Line -match '=\s*["''][^"'']+') {
@@ -91,6 +92,15 @@ try {
     Report "boot=$round encId=$compare confirmed=$confirmed responses=$replies starts=$started whileEnding=$shutting"
     Report "readsOK=$ok readFailures=$failed empty=$empty pkFallback=$fallback mismatch=$conflict regenerated=$new unreadable=$bad round=$round"
     Report "endingOK=$endingOK endingFailures=$endingFailures error19=$error19 primed=$primed blocked=$blocked"
+    $serviceStarted = [int]([bool]($logs -match "process start role=service pid=$servicePid "))
+    $serverStarted = [int]([bool]($logs -match "process start role=server pid=$serverPid "))
+    $serverLocal = [int]([bool]($logs -match "read ok pid=$serverPid .*empty=false caller=server_start"))
+    $entered = [int]([bool]($logs -match 'start --server with user'))
+    $serviceFailed = Count-Events 'service could not cache MachineGuid'
+    $inherited = Count-Events 'using service cache after failed local read'
+    $restartCount = Count-Events 'server restarted service_pid='
+    Report "path=$round pid=$serverPid serviceStart=$serviceStarted serverStart=$serverStarted localRead=$serverLocal entered=$entered"
+    Report "source=$round inherited=$inherited serviceFailed=$serviceFailed relaunched=$restartCount"
     $shutdown = Count-Events 'Got service control event: Shutdown'
     $closed = Count-Events 'close received'
     $wait19 = Count-Events 'delaying server startup .*write_protected=true'
@@ -126,6 +136,8 @@ try {
             Report "$prefix event=launch parent=$($Matches[1]) pid=$($Matches[2]) session=$($Matches[3])"
         } elseif ($msg -match '^delaying server startup for (\d+)s pid=(\d+) session_ending=(true|false) write_protected=(true|false)') {
             Report "$prefix event=delay pid=$($Matches[2]) ending=$($Matches[3]) protected=$($Matches[4]) seconds=$($Matches[1])"
+        } elseif ($msg -match '^using service cache after failed local read') {
+            Report "$prefix event=inherited"
         } elseif ($msg -match '^skipping server startup') {
             Report "$prefix event=skip"
         } elseif ($msg -match '^read (ok|failed) pid=(\d+) uptime_ms=(\d+) session_ending=(true|false).*caller=server_start') {

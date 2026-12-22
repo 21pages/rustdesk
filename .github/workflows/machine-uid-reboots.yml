@@ -7,7 +7,6 @@ permissions:
   actions: read
 jobs:
   windows:
-    if: "${{ !contains(github.event.head_commit.message, '[test-nightly-4]') }}"
     runs-on: windows-2022
     timeout-minutes: 125
     outputs:
@@ -24,16 +23,17 @@ jobs:
           persist-credentials: false
           submodules: recursive
           fetch-depth: 2
-          ref: d59b853839453e4fad09d23b4ce6b449e18b912b
+          ref: ee702cb3c2116f5c0cf03f68a210bb7be16839cf
       - name: Verify both client revisions
         shell: bash
         run: |
           set -euo pipefail
           git log -2 --oneline
-          test "$(git rev-parse HEAD^)" = be3a4fc5192dc5a00653c58914648afeae83bba8
+          test "$(git rev-parse HEAD^)" = 28542d12f93883fc262ec10d8b01fe1eab12f86d
+          test "$(git rev-parse HEAD^:libs/hbb_common)" = d42d24cc8428e205df020e27b894914200d5b64b
           git submodule status libs/hbb_common
-          test "$(git rev-parse HEAD)" = d59b853839453e4fad09d23b4ce6b449e18b912b
-          test "$(git -C libs/hbb_common rev-parse HEAD)" = 96b5431acbaea91f9f150458846471678c2b6184
+          test "$(git rev-parse HEAD)" = ee702cb3c2116f5c0cf03f68a210bb7be16839cf
+          test "$(git -C libs/hbb_common rev-parse HEAD)" = 25ac44f74e4654413b609a977c12eeb0ff41397a
 
       # The Windows-only fix has no FFI changes since the last diagnostic build.
       - name: Restore the generated bridge
@@ -147,7 +147,6 @@ jobs:
 
   reboot:
     needs: windows
-    if: ${{ !cancelled() && (needs.windows.result == 'success' || needs.windows.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -175,20 +174,14 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils acl genisoimage mtools tesseract-ocr tesseract-ocr-eng > /dev/null
           sudo setfacl -m u:"$(whoami)":rw /dev/kvm
-      - name: Download the published Windows x64 installer
-        if: needs.windows.result == 'skipped'
-        run: |
-          mkdir -p tools
-          curl -fsSL --retry 3 -o tools/diagnostic.exe https://github.com/21pages/rustdesk/releases/download/machine-uid-fix-nightly-4/rustdesk-1.5.4-x86_64.exe
       - name: Download the tested Windows client
-        if: needs.windows.result == 'success'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: machine-uid-client
           path: tools
       - name: Verify Microsoft evaluation media and diagnostic client
         env:
-          SHA256: ${{ needs.windows.result == 'skipped' && '75f982d4a1d1ed760fae15d38a5b5d9a687b0fd55168a27e12b5996c4c13aa1d' || needs.windows.outputs.sha256 }}
+          SHA256: ${{ needs.windows.outputs.sha256 }}
         run: |
           set -euo pipefail
           curl -fsSL --retry 2 -o windows.iso https://software-download.microsoft.com/download/pr/19044.1288.211006-0501.21h2_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso
@@ -206,8 +199,8 @@ jobs:
           test "$(grep -c '^RD clock=.* event=1074 ' progress.log)" = "$REBOOTS"
           test "$(grep -c '^RD live=.* servers=1$' progress.log)" = "$((REBOOTS+1))"
           test "$(grep -c '^RD boot=.* encId=same ' progress.log)" = "$((REBOOTS+1))"
-          test "$(grep -c '^RD service=[1-9][0-9]* shutdown=1 close=1 ' progress.log)" = "$REBOOTS"
-          ! grep '^RD timeline=.* event=delay ' progress.log | grep -v ' seconds=6$' || exit 1
+          test "$(grep -c '^RD service=.* shutdown=0 .*wait19=0$' progress.log)" = "$((REBOOTS+1))"
+          test "$(grep -c '^RD path=.* serviceStart=1 serverStart=1 localRead=1 entered=1$' progress.log)" = "$((REBOOTS+1))"
           ! grep -q '^RD timeline=.* event=fallback ' progress.log || exit 1
-          ! grep -Eq 'pkFallback=[1-9]|regenerated=[1-9]|unreadable=[1-9]' progress.log || exit 1
+          ! grep -Eq 'pkFallback=[1-9]|regenerated=[1-9]|unreadable=[1-9]|blocked=[1-9]|serviceFailed=[1-9]' progress.log || exit 1
           ! grep -Eq '^RD readsOK=.*mismatch=[1-9].*round=[1-9]' progress.log || exit 1
