@@ -1,0 +1,61 @@
+name: Verify hbb_common MachineGuid on Windows
+on:
+  push:
+    branches: [ci-hbb-machine-uid-verify]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/machine-uid
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          ref: be3a4fc5192dc5a00653c58914648afeae83bba8
+          path: client
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          repository: 21pages/hbb_common
+          ref: 27cd9af0a1c48ad8fb2b2c8e1535acbebd3787c9
+          path: client/libs/hbb_common
+      - name: Verify production sources
+        shell: bash
+        working-directory: client
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD:libs/hbb_common)" = "$(git -C libs/hbb_common rev-parse HEAD)"
+          git -C libs/hbb_common log -1 --oneline
+          git -C libs/hbb_common diff --exit-code HEAD
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: "1.75"
+      - name: Link an independent test program against unmodified hbb_common
+        working-directory: client
+        run: |
+          cargo build --locked -p hbb_common --lib
+          if ($LASTEXITCODE) { throw 'hbb_common did not build' }
+          $winreg = Get-ChildItem target/debug/deps/libwinreg-*.rlib | Select-Object -First 1
+          if (!$winreg) { throw 'Missing winreg library' }
+          rustc --edition 2021 -C target-feature=+crt-static -L dependency=target/debug/deps --extern hbb_common=target/debug/libhbb_common.rlib --extern "winreg=$($winreg.FullName)" ../.github/scripts/machine-uid/verify.rs -o ../verify.exe
+          if ($LASTEXITCODE) { throw 'Test program did not link' }
+          git -C libs/hbb_common diff --exit-code HEAD
+      - name: Check real reads, isolated registry values and recovery in separate processes
+        run: |
+          foreach ($mode in 'warm', 'reverse', 'recover', 'parallel') {
+            & ./verify.exe $mode
+            if ($LASTEXITCODE) { throw "Failed $mode" }
+          }
+          Get-FileHash verify.exe | Format-List
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: hbb-uid-probe
+          path: verify.exe
+          retention-days: 2
+          if-no-files-found: error

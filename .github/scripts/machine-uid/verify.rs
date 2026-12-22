@@ -1,0 +1,140 @@
+use hbb_common::{get_uuid, machine_uid, try_cache_machine_uid};
+use std::{
+    error::Error,
+    fs::OpenOptions,
+    io::{self, Write},
+    thread,
+    time::{Duration, Instant},
+};
+use winreg::{
+    enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_CREATED_NEW_KEY},
+    RegKey,
+};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+#[link(name = "advapi32")]
+extern "system" {
+    fn RegOverridePredefKey(key: isize, replacement: isize) -> i32;
+}
+
+// Windows maps HKLM for this process only. All test writes use the private HKCU handle.
+fn map_local_machine(root: Option<&RegKey>) -> io::Result<()> {
+    let handle = root.map_or(0, |k| k.raw_handle() as isize);
+    let status = unsafe { RegOverridePredefKey(HKEY_LOCAL_MACHINE as isize, handle) };
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(status));
+    }
+    Ok(())
+}
+
+fn cache_tests(mode: &str) -> Result<()> {
+    let original = machine_uid::get()?;
+    assert!(!original.is_empty());
+    let user = RegKey::predef(HKEY_CURRENT_USER);
+    let path = format!(r"Software\HbbUidTest-{}", std::process::id());
+    let (root, created) = user.create_subkey(&path)?;
+    assert_eq!(created, REG_CREATED_NEW_KEY);
+
+    let run = std::panic::catch_unwind(|| -> Result<()> {
+        match mode {
+            "recover" => {
+                map_local_machine(Some(&root))?;
+                let err = try_cache_machine_uid().unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::NotFound);
+                assert_eq!(err.raw_os_error(), Some(2));
+                println!("PASS missing registry key -> original Windows error 2");
+                let (key, _) = root.create_subkey(r"SOFTWARE\Microsoft\Cryptography")?;
+                for value in ["", "  \t "] {
+                    key.set_value("MachineGuid", &value)?;
+                    assert!(machine_uid::get()?.is_empty());
+                    assert!(!try_cache_machine_uid()?);
+                }
+                println!("PASS empty and whitespace -> Ok(false)");
+                map_local_machine(None)?;
+                assert!(try_cache_machine_uid()?);
+                assert!(get_uuid() == original.as_bytes());
+                println!(
+                    "PASS same process recovered real MachineGuid after error and empty values"
+                );
+            }
+            "warm" => assert!(try_cache_machine_uid()?),
+            "reverse" => assert!(get_uuid() == original.as_bytes()),
+            "parallel" => {
+                let barrier = std::sync::Barrier::new(8);
+                thread::scope(|scope| {
+                    for _ in 0..8 {
+                        scope.spawn(|| {
+                            barrier.wait();
+                            assert!(try_cache_machine_uid().unwrap());
+                            assert!(get_uuid() == original.as_bytes());
+                        });
+                    }
+                });
+                println!("PASS eight concurrent callers");
+            }
+            _ => return Err("unknown mode".into()),
+        }
+        map_local_machine(Some(&root))?;
+        assert!(machine_uid::get().map_or(true, |v| v.is_empty()));
+        assert!(try_cache_machine_uid()?);
+        assert!(get_uuid() == original.as_bytes());
+        map_local_machine(None)?;
+        assert!(machine_uid::get()? == original);
+        println!("PASS {mode} cached value survives unavailable registry");
+        Ok(())
+    });
+    map_local_machine(None)?;
+    drop(root);
+    user.delete_subkey_all(&path)?;
+    run.map_err(|_| "cache test failed")?
+}
+
+// A cold process must not call try_cache_machine_uid until Windows itself rejects a read.
+// The warm process independently checks both cache users at that same point in shutdown.
+fn watch(mode: &str, path: &str) -> Result<()> {
+    let mut file = OpenOptions::new().create_new(true).write(true).open(path)?;
+    let expected = machine_uid::get()?;
+    assert!(!expected.is_empty());
+    let warm = mode == "watch-warm";
+    if warm {
+        assert!(try_cache_machine_uid()?);
+        assert!(get_uuid() == expected.as_bytes());
+    }
+    writeln!(file, "ready pid={} warm={warm}", std::process::id())?;
+    file.sync_data()?;
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(180) {
+        if let Err(err) = machine_uid::get() {
+            let raw = err
+                .downcast_ref::<io::Error>()
+                .and_then(io::Error::raw_os_error);
+            let result = try_cache_machine_uid();
+            let code = result.as_ref().err().and_then(io::Error::raw_os_error);
+            let cached = matches!(result, Ok(true));
+            let same = warm && cached && get_uuid() == expected.as_bytes();
+            let passed = raw == Some(19) && if warm { same } else { code == raw };
+            writeln!(
+                file,
+                "raw={} returned={} cached={cached} same={same} passed={passed} elapsedMs={}",
+                raw.unwrap_or(0),
+                code.unwrap_or(0),
+                start.elapsed().as_millis()
+            )?;
+            file.sync_data()?;
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    Err("timeout awaiting a real Windows registry failure".into())
+}
+
+fn main() -> Result<()> {
+    let mut args = std::env::args().skip(1);
+    let mode = args.next().ok_or("missing test mode")?;
+    if matches!(mode.as_str(), "watch-warm" | "watch-cold") {
+        watch(&mode, &args.next().ok_or("missing output path")?)
+    } else {
+        cache_tests(&mode)
+    }
+}
