@@ -38,6 +38,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
           toolchain: "1.75"
+      - name: Extract the two production startup functions without modifying them
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -n '/^pub(crate) fn prepare_server_start()/,/^async fn launch_server(/{ /^async fn launch_server(/!p; }' client/src/platform/windows.rs > .github/scripts/machine-uid/startup.rs
+          grep -q 'const DELAY_SECS: u64 = 6;' .github/scripts/machine-uid/startup.rs
       - name: Link an independent test program against unmodified hbb_common
         working-directory: client
         run: |
@@ -55,7 +61,7 @@ jobs:
           git -C libs/hbb_common diff --exit-code HEAD
       - name: Check real reads, isolated registry values and recovery in separate processes
         run: |
-          foreach ($mode in 'warm', 'reverse', 'recover', 'empty-existing', 'parallel') {
+          foreach ($mode in 'warm', 'reverse', 'recover', 'empty-existing', 'parallel', 'startup') {
             & ./verify.exe $mode
             if ($LASTEXITCODE) { throw "Failed $mode" }
           }
@@ -116,3 +122,6 @@ jobs:
           test "$(grep -c '^RD restart=.* event=1074$' progress.log)" = "$REBOOTS"
           test "$(grep -c '^RD result=.* mode=cold raw=19 returned=19 cached=false same=false passed=true ' progress.log)" = "$REBOOTS"
           test "$(grep -c '^RD result=.* mode=warm raw=19 returned=0 cached=true same=true passed=true ' progress.log)" = "$REBOOTS"
+          test "$(grep -c '^RD startup=.* guard=enter ' progress.log)" = "$REBOOTS"
+          test "$(grep -Ec '^RD startup=.* guard=(delay6|skip) ' progress.log)" -ge "$REBOOTS"
+          if grep -q '^RD startup=.* guard=allow ' progress.log; then exit 1; fi

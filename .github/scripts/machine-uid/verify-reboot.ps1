@@ -65,6 +65,10 @@ public class ProbeHost : ServiceBase {
             $line = Get-Content $path | Where-Object { $_ -match '^raw=\d+ returned=\d+ cached=(true|false) same=(true|false) passed=(true|false) elapsedMs=\d+$' } | Select-Object -First 1
             if ($line) { Report "result=$round mode=$mode $line" }
             else { Report "missing=$round mode=$mode" }
+            if ($mode -eq 'cold') {
+                Get-Content $path | Where-Object { $_ -match '^guard=[a-z0-9]+ sinceMs=\d+$' } |
+                    ForEach-Object { Report "startup=$round $_" }
+            }
             Remove-Item $path
         }
     }

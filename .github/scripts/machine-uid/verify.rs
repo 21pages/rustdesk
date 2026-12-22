@@ -11,6 +11,15 @@ use winreg::{
     RegKey,
 };
 
+// From winapi 0.3.9. The standalone probe has no dependency on RustDesk UI features.
+#[link(name = "user32")]
+extern "system" {
+    fn GetSystemMetrics(index: i32) -> i32;
+}
+const SM_SHUTTINGDOWN: i32 = 0x2000;
+const ERROR_WRITE_PROTECT: u32 = 19;
+include!("startup.rs");
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[link(name = "advapi32")]
@@ -53,6 +62,15 @@ fn cache_tests(mode: &str) -> Result<()> {
 
     let run = std::panic::catch_unwind(|| -> Result<()> {
         match mode {
+            "startup" => {
+                map_local_machine(Some(&root))?;
+                assert_eq!(try_cache_machine_uid().unwrap_err().raw_os_error(), Some(2));
+                assert!(prepare_server_start());
+                map_local_machine(None)?;
+                assert!(prepare_server_start());
+                assert!(get_uuid() == original.as_bytes());
+                println!("PASS client startup on Windows error 2, followed by a normal read");
+            }
             "empty-existing" => {
                 let (key, _) = root.create_subkey(r"SOFTWARE\Microsoft\Cryptography")?;
                 key.set_value("MachineGuid", &"")?;
@@ -136,6 +154,35 @@ fn cache_tests(mode: &str) -> Result<()> {
     run.map_err(|_| "cache test failed")?
 }
 
+// Keep the production warnings observable if Windows stops us during the delay.
+struct GuardLog(std::sync::Mutex<std::fs::File>, Instant);
+impl GuardLog {
+    fn record(&self, event: &str) {
+        let mut file = self.0.lock().unwrap();
+        writeln!(
+            file,
+            "guard={event} sinceMs={}",
+            self.1.elapsed().as_millis()
+        )
+        .unwrap();
+        file.sync_data().unwrap();
+    }
+}
+impl log::Log for GuardLog {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+    fn log(&self, record: &log::Record) {
+        let msg = record.args().to_string();
+        if msg.contains("delaying server startup for 6s") {
+            self.record("delay6");
+        } else if msg.contains("skipping server startup during session shutdown") {
+            self.record("skip");
+        }
+    }
+    fn flush(&self) {}
+}
+
 // A cold process must not call try_cache_machine_uid until Windows itself rejects a read.
 // The warm process independently checks both cache users at that same point in shutdown.
 fn watch(mode: &str, path: &str) -> Result<()> {
@@ -168,6 +215,20 @@ fn watch(mode: &str, path: &str) -> Result<()> {
                 start.elapsed().as_millis()
             )?;
             file.sync_data()?;
+            if !warm && passed {
+                let logger = Box::leak(Box::new(GuardLog(
+                    std::sync::Mutex::new(file),
+                    Instant::now(),
+                )));
+                log::set_logger(logger).unwrap();
+                log::set_max_level(log::LevelFilter::Warn);
+                logger.record("enter");
+                logger.record(if prepare_server_start() {
+                    "allow"
+                } else {
+                    "deny"
+                });
+            }
             return Ok(());
         }
         thread::sleep(Duration::from_millis(20));
