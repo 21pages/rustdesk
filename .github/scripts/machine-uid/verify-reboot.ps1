@@ -33,13 +33,11 @@ public class ProbeHost : ServiceBase {
 
     protected override void OnStart(string[] args) {
         string dir = AppDomain.CurrentDomain.BaseDirectory;
-        foreach (var mode in new [] { "cold", "warm" }) {
-            var psi = new ProcessStartInfo(Path.Combine(dir, "verify.exe"),
-                "watch-" + mode + " " + Path.Combine(dir, "data", mode + ".txt"));
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
-            Process.Start(psi);
-        }
+        var psi = new ProcessStartInfo(Path.Combine(dir, "verify.exe"),
+            "parent " + Path.Combine(dir, "data"));
+        psi.UseShellExecute = false;
+        psi.CreateNoWindow = true;
+        Process.Start(psi);
     }
 
     public static void Main() { ServiceBase.Run(new ProbeHost()); }
@@ -47,9 +45,7 @@ public class ProbeHost : ServiceBase {
 '@
         Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies 'System.dll','System.ServiceProcess.dll' -OutputType WindowsApplication -OutputAssembly "$state\ProbeHost.exe"
         $stage = 'install'
-        icacls.exe "$state\data" /grant '*S-1-5-19:(OI)(CI)M' | Out-Null
-        if ($LASTEXITCODE) { throw 'Output permissions failed' }
-        sc.exe create HbbUidCheck binPath= "$state\ProbeHost.exe" start= demand obj= 'NT AUTHORITY\LocalService' | Out-Null
+        sc.exe create HbbUidCheck binPath= "$state\ProbeHost.exe" start= demand | Out-Null
         if ($LASTEXITCODE) { throw 'Test service setup failed' }
         $round = 0
     } else {
@@ -62,13 +58,9 @@ public class ProbeHost : ServiceBase {
         Report "restart=$round event=1074"
         foreach ($mode in 'cold','warm') {
             $path = "$state\data\$mode.txt"
-            $line = Get-Content $path | Where-Object { $_ -match '^raw=\d+ returned=\d+ cached=(true|false) same=(true|false) passed=(true|false) elapsedMs=\d+$' } | Select-Object -First 1
+            $line = Get-Content $path | Where-Object { $_ -match '^raw=\d+ service=(true|false) cleared=(true|false) same=(true|false) passed=(true|false) elapsedMs=\d+$' } | Select-Object -First 1
             if ($line) { Report "result=$round mode=$mode $line" }
             else { Report "missing=$round mode=$mode" }
-            if ($mode -eq 'cold') {
-                Get-Content $path | Where-Object { $_ -match '^guard=[a-z0-9]+ sinceMs=\d+$' } |
-                    ForEach-Object { Report "startup=$round $_" }
-            }
             Remove-Item $path
         }
     }

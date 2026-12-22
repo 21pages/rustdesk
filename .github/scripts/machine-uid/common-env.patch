@@ -1,0 +1,20 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -344,6 +344,17 @@
+     Ok(!uid.is_empty())
+ }
+
++/// Keep the original bytes because the UUID also determines how the device ID is stored.
++#[cfg(windows)]
++pub fn cache_machine_uid(uid: String) -> bool {
++    if uuid::Uuid::try_parse(&uid).is_err() {
++        return false;
++    }
++    !CACHED_MACHINE_UID
++        .get_or_init(|| uid.into_bytes())
++        .is_empty()
++}
++
+ /// Known cases where machine_uid::get() may fail:
+ /// - Windows shutdown: "The media is write protected. (os error 19)"
+ /// - macOS (hard to reproduce, reproduced at login screen): "No matching IOPlatformUUID in `ioreg -rd1 -c IOPlatformExpertDevice` command"

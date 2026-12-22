@@ -1,4 +1,4 @@
-name: Verify hbb_common MachineGuid on Windows
+name: Verify Windows service MachineGuid inheritance
 on:
   push:
     branches: [ci-hbb-machine-uid-verify]
@@ -38,13 +38,32 @@ jobs:
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
           toolchain: "1.75"
-      - name: Extract the two production startup functions without modifying them
+      - name: Apply candidate changes and extract startup functions for the probe
         shell: bash
         run: |
           set -euo pipefail
-          sed -n '/^pub(crate) fn prepare_server_start()/,/^async fn launch_server(/{ /^async fn launch_server(/!p; }' client/src/platform/windows.rs > .github/scripts/machine-uid/startup.rs
-          grep -q 'const DELAY_SECS: u64 = 6;' .github/scripts/machine-uid/startup.rs
-      - name: Link an independent test program against unmodified hbb_common
+          root="$PWD/.github/scripts/machine-uid"
+          git -C client apply "$root/windows-env.patch"
+          git -C client/libs/hbb_common apply "$root/common-env.patch"
+          git -C client/libs/hbb_common diff --check
+          {
+            sed -n '/^const SERVICE_MACHINE_UID_ENV:/,/^fn service_main(/{ /^fn service_main(/!p; }' client/src/platform/windows.rs
+            sed -n '/^pub(crate) fn prepare_server_start()/,/^async fn launch_server(/{ /^async fn launch_server(/!p; }' client/src/platform/windows.rs
+            sed -n '/^pub fn is_root()/,/^}/p' client/src/platform/windows.rs
+          } > "$root/startup.rs"
+          {
+            echo '#include <windows.h>'
+            echo 'extern "C" {'
+            sed -n '/^    BOOL is_local_system()/,/^    }/p' client/src/platform/windows.cc
+            echo '}'
+          } > system.cpp
+          sha256sum client/src/platform/windows.rs client/libs/hbb_common/src/lib.rs
+      - name: Build RustDesk LocalSystem check
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /MT /c system.cpp /Fosystem.obj
+      - name: Link the independent program against the candidate hbb_common
         working-directory: client
         run: |
           cargo build --locked -p hbb_common --lib
@@ -56,12 +75,12 @@ jobs:
             if ($_ -match '^cargo::?rustc-link-search=(?:native=)?(.+)$') { "-Lnative=$($Matches[1])" }
           } | Sort-Object -Unique)
           if (!$native) { throw 'Missing native library paths' }
-          rustc @native --edition 2021 -C target-feature=+crt-static -L dependency=target/debug/deps --extern hbb_common=target/debug/libhbb_common.rlib --extern "winreg=$($winreg.FullName)" ../.github/scripts/machine-uid/verify.rs -o ../verify.exe
+          rustc @native --edition 2021 -C link-arg=../system.obj -C target-feature=+crt-static -L dependency=target/debug/deps --extern hbb_common=target/debug/libhbb_common.rlib --extern "winreg=$($winreg.FullName)" ../.github/scripts/machine-uid/verify.rs -o ../verify.exe
           if ($LASTEXITCODE) { throw 'Test program did not link' }
-          git -C libs/hbb_common diff --exit-code HEAD
+          git -C libs/hbb_common diff --check
       - name: Check real reads, isolated registry values and recovery in separate processes
         run: |
-          foreach ($mode in 'warm', 'reverse', 'recover', 'empty-existing', 'parallel', 'startup') {
+          foreach ($mode in 'warm', 'reverse', 'recover', 'empty-existing', 'parallel', 'startup', 'inheritance', 'validate') {
             & ./verify.exe $mode
             if ($LASTEXITCODE) { throw "Failed $mode" }
           }
@@ -120,8 +139,5 @@ jobs:
           bash .github/scripts/machine-uid/reboot.sh | tee progress.log
           grep -q '^RD COMPLETE' progress.log
           test "$(grep -c '^RD restart=.* event=1074$' progress.log)" = "$REBOOTS"
-          test "$(grep -c '^RD result=.* mode=cold raw=19 returned=19 cached=false same=false passed=true ' progress.log)" = "$REBOOTS"
-          test "$(grep -c '^RD result=.* mode=warm raw=19 returned=0 cached=true same=true passed=true ' progress.log)" = "$REBOOTS"
-          test "$(grep -c '^RD startup=.* guard=enter ' progress.log)" = "$REBOOTS"
-          test "$(grep -Ec '^RD startup=.* guard=(delay6|skip) ' progress.log)" -ge "$REBOOTS"
-          if grep -q '^RD startup=.* guard=allow ' progress.log; then exit 1; fi
+          test "$(grep -c '^RD result=.* mode=cold raw=19 service=true cleared=true same=true passed=true ' progress.log)" = "$REBOOTS"
+          test "$(grep -c '^RD result=.* mode=warm raw=19 service=false cleared=true same=true passed=true ' progress.log)" = "$REBOOTS"

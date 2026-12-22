@@ -1,8 +1,9 @@
-use hbb_common::{get_uuid, log, machine_uid, try_cache_machine_uid};
+use hbb_common::{get_uuid, log, machine_uid, try_cache_machine_uid, uuid};
 use std::{
     error::Error,
     fs::OpenOptions,
     io::{self, Write},
+    process::Command,
     thread,
     time::{Duration, Instant},
 };
@@ -18,6 +19,10 @@ extern "system" {
 }
 const SM_SHUTTINGDOWN: i32 = 0x2000;
 const ERROR_WRITE_PROTECT: u32 = 19;
+extern "C" {
+    fn is_local_system() -> i32;
+}
+const TRUE: i32 = 1;
 include!("startup.rs");
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -62,6 +67,34 @@ fn cache_tests(mode: &str) -> Result<()> {
 
     let run = std::panic::catch_unwind(|| -> Result<()> {
         match mode {
+            "validate" => {
+                assert!(!hbb_common::cache_machine_uid(String::new()));
+                assert!(!hbb_common::cache_machine_uid("invalid".into()));
+                assert!(hbb_common::cache_machine_uid(original.clone()));
+                assert!(hbb_common::cache_machine_uid(
+                    uuid::Uuid::new_v4().to_string()
+                ));
+                assert!(get_uuid() == original.as_bytes());
+                println!("PASS malformed and empty values ignored, initialized cache retained");
+            }
+            "inheritance" => {
+                assert!(!is_root());
+                prepare_service_machine_uid();
+                assert!(std::env::var(SERVICE_MACHINE_UID_ENV)? == original);
+                map_local_machine(Some(&root))?;
+                prepare_service_machine_uid();
+                assert!(std::env::var_os(SERVICE_MACHINE_UID_ENV).is_none());
+                std::env::set_var(SERVICE_MACHINE_UID_ENV, &original);
+                assert!(prepare_server_start());
+                assert!(std::env::var_os(SERVICE_MACHINE_UID_ENV).is_none());
+                assert_eq!(try_cache_machine_uid().unwrap_err().raw_os_error(), Some(2));
+                map_local_machine(None)?;
+                std::env::set_var(SERVICE_MACHINE_UID_ENV, uuid::Uuid::new_v4().to_string());
+                assert!(prepare_server_start());
+                assert!(std::env::var_os(SERVICE_MACHINE_UID_ENV).is_none());
+                assert!(get_uuid() == original.as_bytes());
+                println!("PASS failed service read clears stale value, non-SYSTEM ignores inherited UID, local wins");
+            }
             "startup" => {
                 map_local_machine(Some(&root))?;
                 assert_eq!(try_cache_machine_uid().unwrap_err().raw_os_error(), Some(2));
@@ -154,45 +187,38 @@ fn cache_tests(mode: &str) -> Result<()> {
     run.map_err(|_| "cache test failed")?
 }
 
-// Keep the production warnings observable if Windows stops us during the delay.
-struct GuardLog(std::sync::Mutex<std::fs::File>, Instant);
-impl GuardLog {
-    fn record(&self, event: &str) {
-        let mut file = self.0.lock().unwrap();
-        writeln!(
-            file,
-            "guard={event} sinceMs={}",
-            self.1.elapsed().as_millis()
-        )
-        .unwrap();
-        file.sync_data().unwrap();
+fn service(dir: &str) -> Result<()> {
+    assert!(is_root());
+    prepare_service_machine_uid();
+    assert!(std::env::var(SERVICE_MACHINE_UID_ENV)? == machine_uid::get()?);
+    for mode in ["cold", "warm"] {
+        Command::new(std::env::current_exe()?)
+            .arg(format!("watch-{mode}"))
+            .arg(std::path::Path::new(dir).join(format!("{mode}.txt")))
+            .spawn()?;
     }
-}
-impl log::Log for GuardLog {
-    fn enabled(&self, _: &log::Metadata) -> bool {
-        true
-    }
-    fn log(&self, record: &log::Record) {
-        let msg = record.args().to_string();
-        if msg.contains("delaying server startup for 6s") {
-            self.record("delay6");
-        } else if msg.contains("skipping server startup during session shutdown") {
-            self.record("skip");
-        }
-    }
-    fn flush(&self) {}
+    Ok(())
 }
 
-// A cold process must not call try_cache_machine_uid until Windows itself rejects a read.
-// The warm process independently checks both cache users at that same point in shutdown.
 fn watch(mode: &str, path: &str) -> Result<()> {
+    assert!(is_root());
     let mut file = OpenOptions::new().create_new(true).write(true).open(path)?;
     let expected = machine_uid::get()?;
     assert!(!expected.is_empty());
+    assert!(std::env::var(SERVICE_MACHINE_UID_ENV)? == expected);
+    log::set_logger(&WARNINGS).unwrap();
+    log::set_max_level(log::LevelFilter::Warn);
     let warm = mode == "watch-warm";
     if warm {
-        assert!(try_cache_machine_uid()?);
+        // A valid but different fallback must never outrank a successful local read.
+        std::env::set_var(SERVICE_MACHINE_UID_ENV, uuid::Uuid::new_v4().to_string());
+        assert!(prepare_server_start());
+        assert!(std::env::var_os(SERVICE_MACHINE_UID_ENV).is_none());
         assert!(get_uuid() == expected.as_bytes());
+        assert!(Command::new(std::env::current_exe()?)
+            .arg("clean-child")
+            .status()?
+            .success());
     }
     writeln!(file, "ready pid={} warm={warm}", std::process::id())?;
     file.sync_data()?;
@@ -202,33 +228,22 @@ fn watch(mode: &str, path: &str) -> Result<()> {
             let raw = err
                 .downcast_ref::<io::Error>()
                 .and_then(io::Error::raw_os_error);
-            let result = try_cache_machine_uid();
-            let code = result.as_ref().err().and_then(io::Error::raw_os_error);
-            let cached = matches!(result, Ok(true));
-            let same = warm && cached && get_uuid() == expected.as_bytes();
-            let passed = raw == Some(19) && if warm { same } else { code == raw };
-            writeln!(
-                file,
-                "raw={} returned={} cached={cached} same={same} passed={passed} elapsedMs={}",
-                raw.unwrap_or(0),
-                code.unwrap_or(0),
-                start.elapsed().as_millis()
-            )?;
+            let since = Instant::now();
+            let allowed = warm || prepare_server_start();
+            let cleared = std::env::var_os(SERVICE_MACHINE_UID_ENV).is_none();
+            let same = allowed
+                && matches!(try_cache_machine_uid(), Ok(true))
+                && get_uuid() == expected.as_bytes();
+            let service = WARNINGS
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|s| s.contains("using service cache"));
+            let passed = raw == Some(19) && cleared && same && service != warm;
+            writeln!(file, "raw={} service={service} cleared={cleared} same={same} passed={passed} elapsedMs={}",
+                raw.unwrap_or(0), since.elapsed().as_millis())?;
             file.sync_data()?;
-            if !warm && passed {
-                let logger = Box::leak(Box::new(GuardLog(
-                    std::sync::Mutex::new(file),
-                    Instant::now(),
-                )));
-                log::set_logger(logger).unwrap();
-                log::set_max_level(log::LevelFilter::Warn);
-                logger.record("enter");
-                logger.record(if prepare_server_start() {
-                    "allow"
-                } else {
-                    "deny"
-                });
-            }
             return Ok(());
         }
         thread::sleep(Duration::from_millis(20));
@@ -239,9 +254,13 @@ fn watch(mode: &str, path: &str) -> Result<()> {
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let mode = args.next().ok_or("missing test mode")?;
-    if matches!(mode.as_str(), "watch-warm" | "watch-cold") {
-        watch(&mode, &args.next().ok_or("missing output path")?)
-    } else {
-        cache_tests(&mode)
+    match mode.as_str() {
+        "parent" => service(&args.next().ok_or("missing directory")?),
+        "watch-warm" | "watch-cold" => watch(&mode, &args.next().ok_or("missing output path")?),
+        "clean-child" => {
+            assert!(std::env::var_os(SERVICE_MACHINE_UID_ENV).is_none());
+            Ok(())
+        }
+        _ => cache_tests(&mode),
     }
 }
