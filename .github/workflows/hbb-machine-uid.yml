@@ -43,6 +43,8 @@ jobs:
         run: |
           set -euo pipefail
           root="$PWD/.github/scripts/machine-uid"
+          # Git for Windows may have checked the test fixtures out as CRLF.
+          sed -i 's/\r$//; /^$/s/^/ /' "$root"/{windows,common}-env.patch
           git -C client apply "$root/windows-env.patch"
           git -C client/libs/hbb_common apply "$root/common-env.patch"
           git -C client/libs/hbb_common diff --check
