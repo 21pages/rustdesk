@@ -31,7 +31,7 @@ for attempt in $(seq 1 $((300+REBOOTS*18))); do
   fi
   kill -0 "$vm"
   if (( attempt % 12 == 0 )); then
-    echo "VM elapsed $((attempt*5))s, disk usage $(du -h guest.qcow2 | cut -f1)"
+    echo "VM elapsed $((attempt*5))s, disk usage $(du -h guest.qcow2 | cut -f1), CPU time $(ps -p "$vm" -o time=)"
     if (( attempt >= 60 && $(stat -c %b guest.qcow2) < 2048 )); then
       echo 'Windows setup did not begin writing to the guest disk'
       exit 1
@@ -54,6 +54,11 @@ with socket.socket(socket.AF_UNIX) as s:
     time.sleep(1)
 PY
       tesseract screen.ppm stdout 2>/dev/null | grep -ioE 'Getting [a-z ]+|[0-9]{1,3}%|Windows Setup|Install now|Just a moment|Restarting|Select the operating system|Next|Please wait|could not|error|Press any key|Choose your|Welcome|Preparing|Region|license terms|Sign in|account|Windows Boot Manager|language to install|installing Windows|answer file|Working on updates|Restart anyway|Automatic Repair|Shutting down|Lock screen|Password|Recycle Bin' | sort -u || true
+    fi
+    if (( attempt >= 144 )) && ! grep -q '^RD ' serial.txt; then
+      echo 'Windows did not reach the first logon probe in 12 minutes'
+      tesseract screen.ppm stdout --psm 6 2>/dev/null | grep -ioE 'setup|boot|windows|install|operating system|restart|recovery|problem|failed|stopped|error|exception|device|update|wait|moment|account|password|region|network|connect|0x[[:xdigit:]]{8}' | sort -u || true
+      exit 1
     fi
     last_lines=${lines:-0}
   fi

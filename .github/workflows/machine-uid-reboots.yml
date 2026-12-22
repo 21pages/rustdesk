@@ -7,6 +7,7 @@ permissions:
   actions: read
 jobs:
   windows:
+    if: "${{ !contains(github.event.head_commit.message, '[reuse-client-50824377945]') }}"
     runs-on: windows-2022
     timeout-minutes: 125
     outputs:
@@ -146,6 +147,7 @@ jobs:
 
   reboot:
     needs: windows
+    if: ${{ !cancelled() && (needs.windows.result == 'success' || needs.windows.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -161,6 +163,11 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: /.github/scripts/machine-uid/
+      - name: Check the guest script before installing Windows
+        shell: pwsh
+        run: |
+          $script = (Get-Content .github/scripts/machine-uid/probe.ps1 -Raw).Replace('REBOOTS', $env:REBOOTS)
+          [void][scriptblock]::Create($script)
       - name: Prepare disposable Windows VM
         run: |
           set -euo pipefail
@@ -172,12 +179,12 @@ jobs:
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ github.run_id }}
+          run-id: ${{ needs.windows.result == 'skipped' && '50824377945' || github.run_id }}
           name: machine-uid-client
           path: tools
       - name: Verify Microsoft evaluation media and diagnostic client
         env:
-          SHA256: ${{ needs.windows.outputs.sha256 }}
+          SHA256: ${{ needs.windows.result == 'skipped' && 'fd7817a4256e3d1559e5de2047e27d4847cf817181c9876bbf07aac0dc526b73' || needs.windows.outputs.sha256 }}
         run: |
           set -euo pipefail
           curl -fsSL --retry 2 -o windows.iso https://software-download.microsoft.com/download/pr/19044.1288.211006-0501.21h2_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso
