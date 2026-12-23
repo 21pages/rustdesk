@@ -157,6 +157,8 @@ pub extern "C" fn rustdesk_core_main_args(args_len: *mut c_int) -> *mut *mut c_c
                 return rust_args_to_c_args(args, args_len);
             }
             Some(crate::core_main::CoreMainAction::ExitFailure(err)) => {
+                unsafe { std::ptr::write(args_len, -1) };
+                eprintln!("Command failed: {err}");
                 log::error!("Command failed: {err}");
             }
             None => {}

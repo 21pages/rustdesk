@@ -40,7 +40,6 @@ Future<void> main(List<String> args) async {
   earlyAssert();
   WidgetsFlutterBinding.ensureInitialized();
 
-  debugPrint("launch args: $args");
   kBootArgs = List.from(args);
 
   if (!isDesktop) {
@@ -157,7 +156,10 @@ void runMainApp(bool startService) async {
     // Restore the location of the main window before window hide or show.
     await restoreWindowPosition(WindowType.Main);
     // Check the startup argument, if we successfully handle the argument, we keep the main window hidden.
-    final handledByCommand = isWindows && handlePortForwardCommand(kBootArgs);
+    final handledByCommand = isWindows &&
+        kBootArgs.length == 2 &&
+        kBootArgs.first == '--port-forward-rule';
+    if (handledByCommand) applyPortForwardCommand(kBootArgs.last);
     if (isWindows) await listenForPortForwardCommands();
     final handledByUniLinks = handledByCommand || await initUniLinks();
     debugPrint("handled by uni links: $handledByUniLinks");

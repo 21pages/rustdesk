@@ -50,8 +50,11 @@ class PortForwardPage extends StatefulWidget {
   final SimpleWrapper<State<PortForwardPage>?> _lastState = SimpleWrapper(null);
   final _ready = Completer<void>();
 
+  // A user can close a tab before Flutter mounts the selected page.
+  Future<void> get ready => _ready.future.timeout(const Duration(seconds: 10));
+
   Future<void> applyRule(Map<String, dynamic> rule) async {
-    await _ready.future;
+    await ready;
     final state = _lastState.value as _PortForwardPageState?;
     if (state != null && state.mounted) {
       await state.applyRule(rule);
@@ -88,13 +91,15 @@ class _PortForwardPageState extends State<PortForwardPage>
         forceRelay: widget.forceRelay,
         connToken: widget.connToken,
         isRdp: widget.isRDP);
-    final rule = widget.initialRule;
-    widget._ready.complete(rule == null
-        ? null
-        : applyRule(rule).catchError((Object error) {
-            debugPrint('Port forward command failed: $error');
-            showToast(translate('Failed'));
-          }));
+    if (!widget._ready.isCompleted) {
+      final rule = widget.initialRule;
+      widget._ready.complete(rule == null
+          ? null
+          : applyRule(rule).catchError((Object error) {
+              debugPrint('Port forward command failed: $error');
+              showToast(translate('Failed'));
+            }));
+    }
     Get.put<FFI>(_ffi, tag: 'pf_${widget.id}');
     debugPrint("Port forward page init success with id ${widget.id}");
     // Call onSelected in post frame callback, since we cannot guarantee that the callback will not call setState.

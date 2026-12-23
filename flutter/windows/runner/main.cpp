@@ -63,7 +63,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       args_str += (argument + " ");
     }
     // std::cout << "RustDesk [" << args_str << "], core returns false, exiting without launching Flutter app." << std::endl;
-    return EXIT_SUCCESS;
+    return args_len < 0 ? EXIT_FAILURE : EXIT_SUCCESS;
   }
   std::vector<std::string> rust_args(c_args, c_args + args_len);
   free_c_args(c_args, args_len);
@@ -95,14 +95,16 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   // Uri links dispatch
   HWND hwnd = ::FindWindowW(getWindowClassName(), app_name.c_str());
-  if (rust_args.size() == 2 && rust_args.front() == "--port-forward-rule") {
+  if (rust_args.size() == 2 && (rust_args.front() == "--port-forward-rule" ||
+                               rust_args.front() == "--remove-port-forward-rule")) {
     if (hwnd) {
       auto& argv = rust_args.back();
       COPYDATASTRUCT data{kPortForwardCommand, static_cast<DWORD>(argv.size()), argv.data()};
       return ::SendMessageW(hwnd, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data))
                  ? EXIT_SUCCESS : EXIT_FAILURE;
     }
-    rust_args.clear();  // The new GUI receives the original command line.
+    if (rust_args.front() == "--remove-port-forward-rule") return EXIT_FAILURE;
+    command_line_arguments.clear();  // Use the same validated rule on cold and warm starts.
   }
   if (hwnd != NULL) {
     // Allow multiple flutter instances when being executed by parameters

@@ -103,6 +103,9 @@ class _PortForwardTabPageState extends State<PortForwardTabPage> {
               forceRelay: args['forceRelay'],
               connToken: args['connToken'],
             )));
+        if (rule != null) {
+          await (tabController.widget(id) as PortForwardPage).ready;
+        }
       } else if (call.method == "onDestroy") {
         tabController.clear();
       } else if (call.method == kWindowActionRebuild) {

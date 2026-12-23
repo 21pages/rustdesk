@@ -16,31 +16,8 @@ use hbb_common::{
 };
 use base::message_proto::*;
 
-#[cfg(all(windows, feature = "flutter"))]
-pub(crate) fn cli_action(args: &[String]) -> Option<crate::core_main::CoreMainAction> {
-    use crate::core_main::CoreMainAction;
-
-    if args.first()?.as_str() != "--port-forward" {
-        return None;
-    }
-    let mut options = args.iter().skip(2);
-    while let Some(option) = options.next() {
-        match option.as_str() {
-            "--password" => {
-                options.next();
-            }
-            "--local-port" | "--remote" | "--remove" => {
-                // Only local argv goes to the Windows runner's rule channel.
-                return Some(match serde_json::to_string(args) {
-                    Ok(argv) => CoreMainAction::StartUi(vec!["--port-forward-rule".into(), argv]),
-                    Err(err) => CoreMainAction::ExitFailure(err.into()),
-                });
-            }
-            _ => {}
-        }
-    }
-    None
-}
+#[cfg(any(all(windows, feature = "flutter"), test))]
+pub(crate) mod cli;
 
 fn run_rdp(port: u16, name: &str) {
     std::process::Command::new("cmdkey")
