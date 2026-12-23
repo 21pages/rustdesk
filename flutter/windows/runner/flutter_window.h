@@ -8,6 +8,9 @@
 
 #include "win32_window.h"
 
+// Local CLI requests use a separate WM_COPYDATA tag from registered URL links.
+constexpr ULONG_PTR kPortForwardCommand = 0x52445046;
+
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
  public:
@@ -28,6 +31,7 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+  bool accepts_port_forward_commands_ = false;
 
   // Whether the engine has generated its first frame. Note that a generated
   // frame is not necessarily presented: the resize synchronization may reject

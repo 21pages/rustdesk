@@ -143,6 +143,10 @@ pub fn core_main() -> Option<CoreMainAction> {
     }
     #[cfg(feature = "flutter")]
     if _is_flutter_invoke_new_connection {
+        #[cfg(windows)]
+        if let Some(action) = crate::port_forward::cli_action(&args) {
+            return Some(action);
+        }
         return core_main_invoke_new_connection(std::env::args()).map(CoreMainAction::StartUi);
     }
     let click_setup = cfg!(windows) && args.is_empty() && crate::common::is_setup(&arg_exe);

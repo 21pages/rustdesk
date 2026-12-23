@@ -359,6 +359,22 @@ class RustDeskMultiWindowManager {
     );
   }
 
+  Future<void> _portForwardCommand = Future.value();
+
+  Future<void> applyPortForwardCommand(Map<String, dynamic> params) {
+    // A second CLI process can submit a rule while createWindow is in flight.
+    return _portForwardCommand = _portForwardCommand.then((_) async {
+      if (_portForwardWindows.isEmpty && params['rule']['remotePort'] == null) {
+        return;
+      }
+      await _newSession(true, WindowType.PortForward, kWindowEventNewPortForward,
+          params['id'], _portForwardWindows, jsonEncode(params));
+    }).catchError((Object error) {
+      debugPrint('Port forward command failed: $error');
+      showToast(translate('Failed'));
+    });
+  }
+
   Future<MultiWindowCallResult> newTerminal(
     String remoteId, {
     String? password,

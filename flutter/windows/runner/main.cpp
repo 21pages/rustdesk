@@ -95,6 +95,15 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   // Uri links dispatch
   HWND hwnd = ::FindWindowW(getWindowClassName(), app_name.c_str());
+  if (rust_args.size() == 2 && rust_args.front() == "--port-forward-rule") {
+    if (hwnd) {
+      auto& argv = rust_args.back();
+      COPYDATASTRUCT data{kPortForwardCommand, static_cast<DWORD>(argv.size()), argv.data()};
+      return ::SendMessageW(hwnd, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data))
+                 ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    rust_args.clear();  // The new GUI receives the original command line.
+  }
   if (hwnd != NULL) {
     // Allow multiple flutter instances when being executed by parameters
     // contained in whitelists.

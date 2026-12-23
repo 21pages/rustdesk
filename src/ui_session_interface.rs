@@ -606,18 +606,20 @@ impl<T: InvokeUiSession> Session<T> {
     }
 
     pub fn remove_port_forward(&self, port: i32) {
-        let mut config = self.load_config();
+        let mut lc = self.lc.write().unwrap();
+        let mut config = lc.load_config();
         config.port_forwards = config
             .port_forwards
             .drain(..)
             .filter(|x| x.0 != port)
             .collect();
-        self.save_config(config);
+        lc.save_config(config);
         self.send(Data::RemovePortForward(port));
     }
 
     pub fn add_port_forward(&self, port: i32, remote_host: String, remote_port: i32) {
-        let mut config = self.load_config();
+        let mut lc = self.lc.write().unwrap();
+        let mut config = lc.load_config();
         if config
             .port_forwards
             .iter()
@@ -629,7 +631,7 @@ impl<T: InvokeUiSession> Session<T> {
         }
         let pf = (port, remote_host, remote_port);
         config.port_forwards.push(pf.clone());
-        self.save_config(config);
+        lc.save_config(config);
         self.send(Data::AddPortForward(pf));
     }
 
@@ -1976,7 +1978,22 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
     let (sender, receiver) = mpsc::unbounded_channel::<Data>();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let (sender, mut receiver) = mpsc::unbounded_channel::<Data>();
-    *handler.sender.write().unwrap() = Some(sender.clone());
+    {
+        // Queue the saved mappings and publish the sender under the same lock
+        // used by add/remove. A Windows CLI edit can arrive as the tab starts.
+        #[cfg(all(windows, feature = "flutter"))]
+        let lc = handler.lc.read().unwrap();
+        #[cfg(all(windows, feature = "flutter"))]
+        if lc.conn_type == ConnType::PORT_FORWARD && handler.args.is_empty() {
+            for mapping in &lc.port_forwards {
+                if let Err(err) = sender.send(Data::AddPortForward(mapping.clone())) {
+                    log::error!("Failed to queue saved port forwarding rule: {err}");
+                    return;
+                }
+            }
+        }
+        *handler.sender.write().unwrap() = Some(sender.clone());
+    }
     let token = LocalConfig::get_option("access_token");
     let key = crate::get_key(false).await;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -1998,10 +2015,13 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
             log::info!("Remote rdp port: {}", port);
             start_one_port_forward(handler, 0, "".to_owned(), port, receiver, &key, &token).await;
         } else if handler.args.len() == 0 {
-            let pfs = handler.lc.read().unwrap().port_forwards.clone();
             let mut queues = HashMap::<i32, mpsc::UnboundedSender<Data>>::new();
-            for d in pfs {
-                sender.send(Data::AddPortForward(d)).ok();
+            #[cfg(not(all(windows, feature = "flutter")))]
+            {
+                let pfs = handler.lc.read().unwrap().port_forwards.clone();
+                for d in pfs {
+                    sender.send(Data::AddPortForward(d)).ok();
+                }
             }
             loop {
                 match receiver.recv().await {

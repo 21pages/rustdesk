@@ -21,6 +21,8 @@
 
 namespace {
 
+constexpr char kPortForwardChannel[] = "org.rustdesk.rustdesk/port_forward";
+
 // If the window is resized between the creation of the Flutter surface and the
 // present of the first frame - which is what the PowerToys FancyZones option
 // "Move newly created windows to their last known zone" does - the embedder's
@@ -104,6 +106,17 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
 
+  flutter::MethodChannel<>(flutter_controller_->engine()->messenger(),
+      kPortForwardChannel, &flutter::StandardMethodCodec::GetInstance())
+      .SetMethodCallHandler([this](const auto& call, auto result) {
+        if (call.method_name() == "listen") {
+          accepts_port_forward_commands_ = true;
+          result->Success();
+        } else {
+          result->NotImplemented();
+        }
+      });
+
   flutter::MethodChannel<> channel(
     flutter_controller_->engine()->messenger(),
     "org.rustdesk.rustdesk/host",
@@ -177,6 +190,18 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_COPYDATA && lparam) {
+    const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
+    if (data->dwData == kPortForwardCommand) {
+      if (!accepts_port_forward_commands_ || !flutter_controller_ ||
+          !data->lpData || !data->cbData) return FALSE;
+      flutter::MethodChannel<> channel(flutter_controller_->engine()->messenger(),
+          kPortForwardChannel, &flutter::StandardMethodCodec::GetInstance());
+      channel.InvokeMethod("command", std::make_unique<flutter::EncodableValue>(
+          std::string(static_cast<const char*>(data->lpData), data->cbData)));
+      return TRUE;
+    }
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

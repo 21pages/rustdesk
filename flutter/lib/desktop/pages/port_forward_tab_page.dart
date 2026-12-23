@@ -48,6 +48,7 @@ class _PortForwardTabPageState extends State<PortForwardTabPage> {
           isSharedPassword: params['isSharedPassword'],
           tabController: tabController,
           isRDP: isRDP,
+          initialRule: params['rule'],
           forceRelay: params['forceRelay'],
           connToken: params['connToken'],
         )));
@@ -59,12 +60,26 @@ class _PortForwardTabPageState extends State<PortForwardTabPage> {
 
     rustDeskWinManager.setMethodHandler((call, fromWindowId) async {
       debugPrint(
-          "[Port Forward] call ${call.method} with args ${call.arguments} from window $fromWindowId");
+          "[Port Forward] call ${call.method} from window $fromWindowId");
       // for simplify, just replace connectionId
       if (call.method == kWindowEventNewPortForward) {
         final args = jsonDecode(call.arguments);
         final id = args['id'];
         final isRDP = args['isRDP'];
+        final Map<String, dynamic>? rule = args['rule'];
+        if (rule != null) {
+          final page = tabController.widget(id) as PortForwardPage?;
+          if (page != null) {
+            if (page.isRDP) {
+              showToast(translate('Failed'));
+            } else {
+              tabController.jumpToByKey(id);
+              await page.applyRule(rule);
+            }
+            return;
+          }
+          if (rule['remotePort'] == null) return;
+        }
         windowOnTop(windowId());
         if (tabController.state.value.tabs.indexWhere((e) => e.key == id) >=
             0) {
@@ -83,6 +98,7 @@ class _PortForwardTabPageState extends State<PortForwardTabPage> {
               loginMethod: args['loginMethod'] ?? '',
               isSharedPassword: args['isSharedPassword'],
               isRDP: isRDP,
+              initialRule: rule,
               tabController: tabController,
               forceRelay: args['forceRelay'],
               connToken: args['connToken'],

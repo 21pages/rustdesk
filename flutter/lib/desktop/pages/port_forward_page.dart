@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -35,6 +36,7 @@ class PortForwardPage extends StatefulWidget {
     required this.isSharedPassword,
     this.forceRelay,
     this.connToken,
+    this.initialRule,
   }) : super(key: key);
   final String id;
   final String? password;
@@ -44,7 +46,17 @@ class PortForwardPage extends StatefulWidget {
   final bool? forceRelay;
   final bool? isSharedPassword;
   final String? connToken;
+  final Map<String, dynamic>? initialRule;
   final SimpleWrapper<State<PortForwardPage>?> _lastState = SimpleWrapper(null);
+  final _ready = Completer<void>();
+
+  Future<void> applyRule(Map<String, dynamic> rule) async {
+    await _ready.future;
+    final state = _lastState.value as _PortForwardPageState?;
+    if (state != null && state.mounted) {
+      await state.applyRule(rule);
+    }
+  }
 
   FFI get ffi => (_lastState.value! as _PortForwardPageState)._ffi;
 
@@ -76,6 +88,13 @@ class _PortForwardPageState extends State<PortForwardPage>
         forceRelay: widget.forceRelay,
         connToken: widget.connToken,
         isRdp: widget.isRDP);
+    final rule = widget.initialRule;
+    widget._ready.complete(rule == null
+        ? null
+        : applyRule(rule).catchError((Object error) {
+            debugPrint('Port forward command failed: $error');
+            showToast(translate('Failed'));
+          }));
     Get.put<FFI>(_ffi, tag: 'pf_${widget.id}');
     debugPrint("Port forward page init success with id ${widget.id}");
     // Call onSelected in post frame callback, since we cannot guarantee that the callback will not call setState.
@@ -90,6 +109,31 @@ class _PortForwardPageState extends State<PortForwardPage>
     _ffi.dialogManager.dismissAll();
     Get.delete<FFI>(tag: 'pf_${widget.id}');
     super.dispose();
+  }
+
+  Future<void> applyRule(Map<String, dynamic> rule) async {
+    final int localPort = rule['localPort'];
+    final int? remotePort = rule['remotePort'];
+    if (remotePort == null) {
+      await bind.sessionRemovePortForward(
+          sessionId: _ffi.sessionId, localPort: localPort);
+    } else {
+      await bind.sessionAddPortForward(
+          sessionId: _ffi.sessionId,
+          localPort: localPort,
+          remoteHost: rule['remoteHost'],
+          remotePort: remotePort);
+    }
+    if (!mounted) return;
+    refreshTunnelConfig();
+    final mapping = pfs.firstWhereOrNull((pf) => pf.localPort == localPort);
+    if (remotePort != null &&
+        mapping != null &&
+        (mapping.remoteHost != rule['remoteHost'] ||
+            mapping.remotePort != remotePort)) {
+      showToast(
+          '${translate("Local Port")} $localPort: ${translate("Already exists")}');
+    }
   }
 
   @override
