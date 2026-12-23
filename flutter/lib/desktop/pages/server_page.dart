@@ -30,6 +30,10 @@ import '../../models/server_model.dart';
 /// are different widgets.
 bool _cmClosedByOperator = false;
 
+bool get hideDisconnectButtonInAcceptWindow =>
+    bind.mainGetBuildinOption(key: kOptionHideDisconnectButtonInAcceptWindow) ==
+    'Y';
+
 class DesktopServerPage extends StatefulWidget {
   const DesktopServerPage({Key? key}) : super(key: key);
 
@@ -183,10 +187,19 @@ class ConnectionManagerState extends State<ConnectionManager>
       }
     }
 
+    final hideDisconnect = hideDisconnectButtonInAcceptWindow;
+    final win7Minimize = kUseCompatibleUiMode && hideDisconnect
+        ? ActionIcon(
+            message: 'Minimize',
+            icon: IconFont.min,
+            onTap: windowManager.minimize,
+          )
+        : null;
     return serverModel.clients.isEmpty
         ? Column(
             children: [
-              buildTitleBar(),
+              buildTitleBar(
+                  hideDisconnect ? win7Minimize : const _CloseButton()),
               Expanded(
                 child: Center(
                   child: Text(translate("Waiting")),
@@ -201,12 +214,12 @@ class ConnectionManagerState extends State<ConnectionManager>
               showTitle: false,
               showMaximize: false,
               showMinimize: true,
-              showClose: true,
+              showClose: !hideDisconnect,
               onWindowCloseButton: handleWindowCloseButton,
               controller: serverModel.tabController,
               selectedBorderColor: MyTheme.accent,
               maxLabelWidth: 100,
-              tail: null, //buildScrollJumper(),
+              tail: win7Minimize,
               tabBuilder: (key, icon, label, themeConf) {
                 final client = serverModel.clients
                     .firstWhereOrNull((client) => client.id.toString() == key);
@@ -293,7 +306,7 @@ class ConnectionManagerState extends State<ConnectionManager>
     return ExcludeFocus(child: child, excluding: true);
   }
 
-  Widget buildTitleBar() {
+  Widget buildTitleBar(Widget? windowButton) {
     return SizedBox(
       height: kDesktopRemoteTabBarHeight,
       child: Row(
@@ -313,7 +326,7 @@ class ConnectionManagerState extends State<ConnectionManager>
           const SizedBox(
             width: 4.0,
           ),
-          const _CloseButton()
+          if (windowButton != null) windowButton,
         ],
       ),
     );
@@ -1034,22 +1047,23 @@ class _CmControlPanel extends StatelessWidget {
             textColor: Colors.white,
           ),
         ),
-        Row(
-          children: [
-            Expanded(
-              child: buildButton(context,
-                  color: Colors.redAccent,
-                  onClick: handleDisconnect,
-                  text: 'Disconnect',
-                  icon: Icon(
-                    Icons.link_off_rounded,
-                    color: Colors.white,
-                    size: 14,
-                  ),
-                  textColor: Colors.white),
-            ),
-          ],
-        )
+        if (!hideDisconnectButtonInAcceptWindow)
+          Row(
+            children: [
+              Expanded(
+                child: buildButton(context,
+                    color: Colors.redAccent,
+                    onClick: handleDisconnect,
+                    text: 'Disconnect',
+                    icon: Icon(
+                      Icons.link_off_rounded,
+                      color: Colors.white,
+                      size: 14,
+                    ),
+                    textColor: Colors.white),
+              ),
+            ],
+          )
       ],
     ).marginOnly(bottom: buttonBottomMargin);
   }

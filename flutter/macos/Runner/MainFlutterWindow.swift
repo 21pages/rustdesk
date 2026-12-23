@@ -213,6 +213,9 @@ class MainFlutterWindow: NSWindow {
                     self.setWindowInterfaceMode(window: window,themeName: themeName ?? "light")
                     result(nil)
                     break;
+                case "hideCmCloseButton":
+                    registrar.view?.window?.standardWindowButton(.closeButton)?.isHidden = true
+                    result(nil)
                 case "terminate":
                     NSApplication.shared.terminate(self)
                     result(nil)

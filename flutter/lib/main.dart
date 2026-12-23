@@ -305,11 +305,18 @@ void runConnectionManagerScreen() async {
 
 bool _isCmReadyToShow = false;
 
+Future<void> _hideNativeCmCloseButton() async {
+  if ((isMacOS || kUseCompatibleUiMode) && hideDisconnectButtonInAcceptWindow) {
+    await RdPlatformChannel.instance.hideCmCloseButton();
+  }
+}
+
 showCmWindow({bool isStartup = false}) async {
   if (isStartup) {
     WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
         size: kConnectionManagerWindowSizeClosedChat, alwaysOnTop: true);
     await windowManager.waitUntilReadyToShow(windowOptions, null);
+    await _hideNativeCmCloseButton();
     bind.mainHideDock();
     await Future.wait([
       windowManager.show(),
@@ -338,6 +345,7 @@ hideCmWindow({bool isStartup = false}) async {
         size: kConnectionManagerWindowSizeClosedChat);
     windowManager.setOpacity(0);
     await windowManager.waitUntilReadyToShow(windowOptions, null);
+    await _hideNativeCmCloseButton();
     bind.mainHideDock();
     await windowManager.minimize();
     await windowManager.hide();

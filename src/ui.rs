@@ -183,6 +183,10 @@ pub fn start(args: &mut [String]) {
             .unwrap_or("".to_owned()),
         page
     ));
+    #[cfg(target_os = "macos")]
+    if page == "cm.html" {
+        crate::platform::delegate::apply_cm_close_button_option(&frame);
+    }
     let hide_cm = *cm::HIDE_CM.lock().unwrap();
     if !args.is_empty() && args[0] == "--cm" && hide_cm {
         // run_app calls expand(show) + run_loop, we use collapse(hide) + run_loop instead to create a hidden window

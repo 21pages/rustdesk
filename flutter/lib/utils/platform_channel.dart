@@ -50,6 +50,9 @@ class RdPlatformChannel {
         .invokeMethod("setWindowTheme", {"themeName": theme.name});
   }
 
+  Future<void> hideCmCloseButton() =>
+      _hostMethodChannel.invokeMethod('hideCmCloseButton');
+
   /// Terminate .app manually.
   Future<void> terminate() {
     assert(isMacOS);

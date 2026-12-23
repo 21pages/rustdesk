@@ -226,6 +226,22 @@ unsafe fn make_menu_item(title: &str, key: &str, tag: u32) -> *mut Object {
     object
 }
 
+pub fn apply_cm_close_button_option(frame: &sciter::Window) {
+    use base::config::keys::OPTION_HIDE_DISCONNECT_BUTTON_IN_ACCEPT_WINDOW;
+    use cocoa::appkit::{NSWindow, NSWindowButton::NSWindowCloseButton};
+
+    if crate::get_builtin_option(OPTION_HIDE_DISCONNECT_BUTTON_IN_ACCEPT_WINDOW) == "Y" {
+        unsafe {
+            let view = frame.get_hwnd() as id;
+            let window: id = msg_send![view, window];
+            let button = window.standardWindowButton_(NSWindowCloseButton);
+            if button != nil {
+                let () = msg_send![button, setHidden: YES];
+            }
+        }
+    }
+}
+
 pub fn make_menubar(host: Rc<Host>, is_index: bool) {
     unsafe {
         let _pool = NSAutoreleasePool::new(nil);
