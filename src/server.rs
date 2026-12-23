@@ -91,6 +91,8 @@ pub struct ConnectionMeta {
     pub control_permissions: Option<ControlPermissions>,
     pub controlled_context: Option<ControlledContext>,
     pub is_kcp: bool,
+    #[cfg(all(target_os = "linux", feature = "hwcodec"))]
+    pub via_relay: bool,
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -421,6 +423,11 @@ async fn create_relay_connection_(
         ..Default::default()
     });
     stream.send(&msg_out).await?;
+    #[cfg(all(target_os = "linux", feature = "hwcodec"))]
+    let meta = ConnectionMeta {
+        via_relay: true,
+        ..meta
+    };
     create_tcp_connection(server, stream, peer_addr, secure, meta).await?;
     Ok(())
 }

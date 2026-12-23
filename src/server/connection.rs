@@ -470,6 +470,8 @@ pub struct Connection<'a> {
     authed_conn_id: Option<self::raii::AuthedConnID>,
     file_remove_log_control: FileRemoveLogControl,
     last_supported_encoding: Option<SupportedEncoding>,
+    #[cfg(all(target_os = "linux", feature = "hwcodec"))]
+    via_relay: bool,
     services_subed: bool,
     delayed_read_dir: Option<(String, bool)>,
     #[cfg(target_os = "macos")]
@@ -591,6 +593,8 @@ impl Connection<'_> {
             control_permissions,
             controlled_context,
             is_kcp,
+            #[cfg(all(target_os = "linux", feature = "hwcodec"))]
+            via_relay,
         } = meta;
         // Android is not supported yet, so we always set control_permissions to None.
         #[cfg(target_os = "android")]
@@ -705,6 +709,8 @@ impl Connection<'_> {
             authed_conn_id: None,
             file_remove_log_control: FileRemoveLogControl::new(id),
             last_supported_encoding: None,
+            #[cfg(all(target_os = "linux", feature = "hwcodec"))]
+            via_relay,
             services_subed: false,
             delayed_read_dir: None,
             #[cfg(target_os = "macos")]
@@ -2059,6 +2065,16 @@ impl Connection<'_> {
             self.tx_from_authed.clone(),
             self.lr.clone(),
         ));
+        #[cfg(all(target_os = "linux", feature = "hwcodec"))]
+        if matches!(
+            auth_conn_type,
+            AuthConnType::Remote | AuthConnType::ViewCamera
+        ) && crate::using_public_server()
+            && ((self.via_relay && Config::get_option(keys::OPTION_RELAY_SERVER).is_empty())
+                || self.stream.webrtc_relayed().await == Some(true))
+        {
+            scrap::hwcodec::HwRamEncoder::set_public_relay(self.inner.id(), true);
+        }
         self.session_last_recv_time = SESSIONS
             .lock()
             .unwrap()
@@ -7386,6 +7402,8 @@ mod raii {
     impl Drop for AuthedConnID {
         fn drop(&mut self) {
             if self.1 == AuthConnType::Remote || self.1 == AuthConnType::ViewCamera {
+                #[cfg(all(target_os = "linux", feature = "hwcodec"))]
+                scrap::hwcodec::HwRamEncoder::set_public_relay(self.0, false);
                 scrap::codec::Encoder::update(scrap::codec::EncodingUpdate::Remove(self.0));
                 video_service::VIDEO_QOS
                     .lock()

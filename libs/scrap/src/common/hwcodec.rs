@@ -44,6 +44,11 @@ lazy_static::lazy_static! {
     static ref CONFIG_SET_BY_IPC: std::sync::Arc<std::sync::Mutex<bool>> = Default::default();
 }
 
+#[cfg(target_os = "linux")]
+lazy_static::lazy_static! {
+    static ref PUBLIC_RELAY_PEERS: std::sync::Mutex<std::collections::HashSet<i32>> = Default::default();
+}
+
 #[derive(Debug, Clone)]
 pub struct HwRamEncoderConfig {
     pub name: String,
@@ -223,9 +228,26 @@ impl EncoderApi for HwRamEncoder {
 }
 
 impl HwRamEncoder {
+    #[cfg(target_os = "linux")]
+    pub fn set_public_relay(id: i32, active: bool) {
+        let mut peers = PUBLIC_RELAY_PEERS.lock().unwrap();
+        if active {
+            peers.insert(id);
+        } else {
+            peers.remove(&id);
+        }
+    }
+
     pub fn try_get(format: CodecFormat) -> Option<CodecInfo> {
         let mut info = None;
-        let best = CodecInfo::prioritized(HwCodecConfig::get().ram_encode);
+        #[allow(unused_mut)]
+        let mut encoders = HwCodecConfig::get().ram_encode;
+        // All viewers share the encoder. Leave the probe result intact for later sessions.
+        #[cfg(target_os = "linux")]
+        if !PUBLIC_RELAY_PEERS.lock().unwrap().is_empty() {
+            encoders.retain(|codec| !Self::uses_vaapi_cqp(codec));
+        }
+        let best = CodecInfo::prioritized(encoders);
         match format {
             CodecFormat::H264 => {
                 if let Some(v) = best.h264 {
@@ -253,6 +275,10 @@ impl HwRamEncoder {
         }
     }
 
+    fn uses_vaapi_cqp(codec: &CodecInfo) -> bool {
+        codec.name.contains("vaapi") && codec.rc.contains(&RC_CQ) && !codec.rc.contains(&RC_CBR)
+    }
+
     fn rate_control(config: &HwRamEncoderConfig) -> RateControl {
         #[cfg(target_os = "android")]
         if config.name.contains("mediacodec") {
@@ -264,7 +290,7 @@ impl HwRamEncoder {
                 .iter()
                 .find(|codec| codec.name == config.name)
             {
-                if !codec.rc.contains(&RC_CBR) && codec.rc.contains(&RC_CQ) {
+                if Self::uses_vaapi_cqp(codec) {
                     return RC_CQ;
                 }
             }
@@ -803,6 +829,38 @@ pub fn start_check_process() {
 mod vaapi_tests {
     use super::*;
     use crate::codec::{BR_BEST, BR_SPEED};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn public_relays_exclude_only_cqp_until_the_last_viewer_leaves() {
+        let previous = CONFIG.lock().unwrap().replace(HwCodecConfig {
+            ram_encode: vec![
+                CodecInfo {
+                    name: "h264_vaapi".into(),
+                    rc: vec![RC_CQ],
+                    ..Default::default()
+                },
+                CodecInfo {
+                    name: "hevc_vaapi".into(),
+                    format: DataFormat::H265,
+                    rc: vec![RC_CBR],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        });
+        let h264 = || HwRamEncoder::try_get(CodecFormat::H264);
+        assert!(h264().is_some());
+        HwRamEncoder::set_public_relay(1, true);
+        HwRamEncoder::set_public_relay(2, true);
+        assert!(h264().is_none());
+        assert!(HwRamEncoder::try_get(CodecFormat::H265).is_some());
+        HwRamEncoder::set_public_relay(1, false);
+        assert!(h264().is_none());
+        HwRamEncoder::set_public_relay(2, false);
+        assert!(h264().is_some());
+        *CONFIG.lock().unwrap() = previous;
+    }
 
     #[test]
     fn vaapi_quality_presets() {
