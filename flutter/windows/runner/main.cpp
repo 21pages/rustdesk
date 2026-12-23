@@ -95,6 +95,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   // Uri links dispatch
   HWND hwnd = ::FindWindowW(getWindowClassName(), app_name.c_str());
+  if (rust_args.size() == 2 && rust_args.front() == "--port-forward-rule") {
+    if (!hwnd) return EXIT_FAILURE;
+    auto& rule = rust_args.back();
+    COPYDATASTRUCT data{kPortForwardRule, static_cast<DWORD>(rule.size()), rule.data()};
+    return ::SendMessageW(hwnd, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data))
+               ? EXIT_SUCCESS : EXIT_FAILURE;
+  }
   if (hwnd != NULL) {
     // Allow multiple flutter instances when being executed by parameters
     // contained in whitelists.

@@ -76,6 +76,11 @@ class _PortForwardPageState extends State<PortForwardPage>
         forceRelay: widget.forceRelay,
         connToken: widget.connToken,
         isRdp: widget.isRDP);
+    if (isWindows && !widget.isRDP) {
+      platformFFI.registerEventHandler('port_forward_changed', widget.id, (evt) async {
+        if (mounted && evt['id'] == widget.id) refreshTunnelConfig();
+      });
+    }
     Get.put<FFI>(_ffi, tag: 'pf_${widget.id}');
     debugPrint("Port forward page init success with id ${widget.id}");
     // Call onSelected in post frame callback, since we cannot guarantee that the callback will not call setState.
@@ -86,6 +91,9 @@ class _PortForwardPageState extends State<PortForwardPage>
 
   @override
   void dispose() {
+    if (isWindows && !widget.isRDP) {
+      platformFFI.unregisterEventHandler('port_forward_changed', widget.id);
+    }
     _ffi.close();
     _ffi.dialogManager.dismissAll();
     Get.delete<FFI>(tag: 'pf_${widget.id}');

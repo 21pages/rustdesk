@@ -8,6 +8,9 @@
 
 #include "win32_window.h"
 
+// Private local CLI message, separate from registered URI links.
+constexpr ULONG_PTR kPortForwardRule = 0x52445047;
+
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
  public:

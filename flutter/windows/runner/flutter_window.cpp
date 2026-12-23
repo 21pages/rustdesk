@@ -177,6 +177,15 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_COPYDATA && lparam) {
+    const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
+    if (data->dwData == kPortForwardRule) {
+      using ApplyRule = bool (*)(const void*, size_t);
+      auto apply = reinterpret_cast<ApplyRule>(::GetProcAddress(
+          ::GetModuleHandleW(L"librustdesk.dll"), "rustdesk_apply_port_forward_rule"));
+      return apply && data->lpData && data->cbData && apply(data->lpData, data->cbData);
+    }
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

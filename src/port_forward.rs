@@ -16,6 +16,9 @@ use hbb_common::{
 };
 use base::message_proto::*;
 
+#[cfg(any(all(windows, feature = "flutter"), test))]
+pub(crate) mod cli;
+
 fn run_rdp(port: u16, name: &str) {
     std::process::Command::new("cmdkey")
         .arg("/delete:localhost")
