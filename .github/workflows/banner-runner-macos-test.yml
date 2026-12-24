@@ -1,0 +1,18 @@
+name: Accept window banner - macOS native checks
+
+on:
+  push:
+    branches: [ci-accept-window-banner]
+    paths: [.github/workflows/banner-runner-macos-test.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  macos:
+    uses: ./.github/workflows/banner-runner-test.yml
+    with:
+      macos-only: true
+      build-run: '51556802550'
+      build-sha: 65ad405d241a85ee6e1ae5cf379d5cbd1a3f4f2d

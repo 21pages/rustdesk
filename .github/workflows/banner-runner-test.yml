@@ -1,6 +1,17 @@
 name: Accept window banner - native checks
 
 on:
+  workflow_call:
+    inputs:
+      macos-only:
+        type: boolean
+        default: false
+      build-run:
+        type: string
+        default: '51552704975'
+      build-sha:
+        type: string
+        default: d88d3942c8027a5e237c68b338e10e048836e852
   push:
     branches: [ci-accept-window-banner]
     paths:
@@ -12,8 +23,8 @@ permissions:
   actions: read
 
 env:
-  BUILD_RUN: '51552704975'
-  BUILD_SHA: d88d3942c8027a5e237c68b338e10e048836e852
+  BUILD_RUN: ${{ inputs.build-run || '51552704975' }}
+  BUILD_SHA: ${{ inputs.build-sha || 'd88d3942c8027a5e237c68b338e10e048836e852' }}
 
 jobs:
   widget-tests:
@@ -45,15 +56,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     steps:
-      - name: Wait for this commit's three native artifacts
+      - name: Wait for this commit's native artifacts
         env:
           GH_TOKEN: ${{ github.token }}
+          REQUIRED_ARTIFACTS: ${{ inputs.macos-only && 'banner-macos-x64' || 'banner-windows-x64 rustdesk-1.5.5-x86_64.deb' }}
         run: |
           for attempt in $(seq 1 190); do
             artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/artifacts" --jq '.artifacts[].name')
-            if grep -qx banner-windows-x64 <<< "$artifacts" &&
-               grep -qx banner-macos-arm64 <<< "$artifacts" &&
-               grep -qx rustdesk-1.5.5-x86_64.deb <<< "$artifacts"; then
+            ready=true
+            for artifact in $REQUIRED_ARTIFACTS; do
+              if ! grep -qx "$artifact" <<< "$artifacts"; then ready=false; fi
+            done
+            if [ "$ready" = true ]; then
               exit 0
             fi
             status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq .status)
@@ -72,13 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            artifact: rustdesk-1.5.5-x86_64.deb
-          - os: windows-2022
-            artifact: banner-windows-x64
-          - os: macos-26
-            artifact: banner-macos-arm64
+        include: ${{ fromJSON(inputs.macos-only && '[{"os":"macos-26-intel","artifact":"banner-macos-x64"}]' || '[{"os":"ubuntu-24.04","artifact":"rustdesk-1.5.5-x86_64.deb"},{"os":"windows-2022","artifact":"banner-windows-x64"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
