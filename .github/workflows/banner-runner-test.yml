@@ -121,11 +121,15 @@ jobs:
       - name: Prepare a Linux desktop with a window manager and taskbar
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y xvfb xauth openbox xcompmgr tint2 xdotool wmctrl dbus-x11 x11-utils x11-xserver-utils python3-tk scrot libgtk-3-0t64 libxdo3 libxcb-randr0 libxcb-shape0 libxcb-xfixes0 libasound2t64 libpulse0 libayatana-appindicator3-1
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y xvfb xauth openbox xcompmgr tint2 xdotool wmctrl dbus-x11 x11-utils x11-xserver-utils python3-tk scrot libgtk-3-0t64 libxdo3 libxcb-randr0 libxcb-shape0 libxcb-xfixes0 libasound2t64 libpulse0 libayatana-appindicator3-1 libgstreamer-plugins-base1.0-0
           dpkg-deb -x artifact/*.deb app
           ldd app/usr/share/rustdesk/rustdesk
           ldd app/usr/share/rustdesk/lib/librustdesk.so
+          if ldd app/usr/share/rustdesk/lib/librustdesk.so | grep -q 'not found'; then
+            echo '::error::The native application still has missing runtime libraries'
+            exit 1
+          fi
           touch "$RUNNER_TEMP/banner.Xauthority"
           chmod 600 "$RUNNER_TEMP/banner.Xauthority"
           xauth -f "$RUNNER_TEMP/banner.Xauthority" add :99 . "$(mcookie)"
