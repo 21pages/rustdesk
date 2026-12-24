@@ -54,6 +54,15 @@ def exercise(start, connect, output):
     import desktop
     from PIL import ImageGrab
 
+    if system == "Darwin":
+        # Dock can still be initializing while the runner accepts jobs. Wait for
+        # the test wallpaper to replace the black startup background.
+        for _ in range(65):
+            r, g, b = ImageGrab.grab().getpixel((10, 120))[:3]
+            if g > 70 and b > 90 and r < g:
+                break
+            time.sleep(1)
+        time.sleep(5)
     start(True)
     desktop.hide_runner_consoles()
     if desktop.cm_pids():
@@ -178,9 +187,10 @@ def exercise(start, connect, output):
             subprocess.Popen(["notepad.exe"])
         elif system == "Darwin":
             control = subprocess.Popen([sys.executable, "-c", """
-from AppKit import NSApplication, NSWindow, NSApplicationActivationPolicyRegular
+from AppKit import NSApplication, NSWindow, NSImage, NSApplicationActivationPolicyRegular
 app = NSApplication.sharedApplication()
 app.setActivationPolicy_(NSApplicationActivationPolicyRegular)
+app.setApplicationIconImage_(NSImage.imageNamed_("NSColorPanel"))
 win = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(((100,300),(250,140)),1,2,False)
 win.setTitle_("Panel control")
 win.makeKeyAndOrderFront_(None)
@@ -188,7 +198,7 @@ app.activateIgnoringOtherApps_(True)
 print("Control activation policy", app.activationPolicy(), flush=True)
 app.run()
 """])
-            time.sleep(5)
+            time.sleep(15)
             desktop.taskbar_screenshot(output / "control-snapshot.png")
         else:
             subprocess.Popen(["xmessage", "-geometry", "200x100+40+40", "Panel control"])
@@ -200,6 +210,7 @@ app.run()
         if monitor.wait(15) != 0:
             raise RuntimeError("Panel capture stopped unexpectedly")
         frames = json.loads((folder / "frames.json").read_text())
+        (output / "control-last.png").write_bytes((folder / frames[-1][1]).read_bytes())
         summary = {}
         for (t, name), (until, _) in zip(phases, phases[1:] + [(time.monotonic(), "end")]):
             items = [f for f in frames if t <= f[0] < until]
@@ -220,6 +231,10 @@ app.run()
         (output / "taskbar.json").write_text(json.dumps(report, indent=2))
         print("Panel comparison", summary, flush=True)
         print("Native transitions (ms)", native[:20], flush=True)
+    if file_session and not report["fixture_received"]:
+        raise AssertionError("Peer did not receive the test file")
+    if not file_session and not report["frames_received"]:
+        raise AssertionError("Peer did not receive video")
     if not all(s[-1] for s in styles):
         raise AssertionError("Taskbar exclusion lost at a stable checkpoint")
     if any(k not in summary for k in ["baseline", "startup", "close", "control"]):

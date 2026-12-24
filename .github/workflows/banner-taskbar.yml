@@ -13,6 +13,11 @@ permissions:
   actions: read
 
 jobs:
+  windows:
+    uses: ./.github/workflows/banner-runner-test.yml
+    with:
+      platform: windows
+      taskbar: windows
   macos:
     uses: ./.github/workflows/banner-runner-test.yml
     with:
@@ -20,6 +25,11 @@ jobs:
       taskbar: macos
       build-run: '51556802550'
       build-sha: 65ad405d241a85ee6e1ae5cf379d5cbd1a3f4f2d
+  x11:
+    uses: ./.github/workflows/banner-runner-test.yml
+    with:
+      platform: linux
+      taskbar: x11
   xwayland:
     uses: ./.github/workflows/banner-runner-test.yml
     with:
