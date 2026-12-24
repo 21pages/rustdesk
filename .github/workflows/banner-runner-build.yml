@@ -1,0 +1,18 @@
+name: Accept window banner - test builds
+
+on:
+  push:
+    branches: [ci-accept-window-banner]
+    paths:
+      - .github/workflows/banner-runner-build.yml
+      - .github/workflows/flutter-build.yml
+
+permissions:
+  contents: write
+
+jobs:
+  desktop-builds:
+    uses: ./.github/workflows/flutter-build.yml
+    with:
+      desktop-banner-test: true
+      upload-artifact: false

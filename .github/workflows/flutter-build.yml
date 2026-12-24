@@ -3,6 +3,9 @@ name: Build the flutter version of the RustDesk
 on:
   workflow_call:
     inputs:
+      desktop-banner-test:
+        type: boolean
+        default: false
       upload-artifact:
         type: boolean
         default: true
@@ -117,6 +120,7 @@ jobs:
         run: python res/update/generate_update_metadata.py check-key
 
   generate-sbom:
+    if: ${{ !inputs.desktop-banner-test }}
     needs: [validate-update-metadata-keys]
     runs-on: ubuntu-latest
 
@@ -190,6 +194,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        exclude:
+          - job:
+              arch: ${{ inputs.desktop-banner-test && 'aarch64' || 'none' }}
         job:
           # - { target: i686-pc-windows-msvc        , os: windows-2022                  }
           # - { target: x86_64-pc-windows-gnu       , os: windows-2022                  }
@@ -439,6 +446,15 @@ jobs:
               Write-Host "Ingore the printer driver error."
           }
 
+      - name: Upload Windows banner test build
+        if: ${{ inputs.desktop-banner-test }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: banner-windows-x64
+          path: rustdesk
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Run the Rust tests
         # x86_64 only: the tests are the same code on arm64, and that runner is the slow one.
         if: ${{ !inputs.upload-artifact && matrix.job.arch == 'x86_64' }}
@@ -683,6 +699,7 @@ jobs:
 
   # The fallback for the flutter version, we use Sciter for 32bit Windows.
   build-for-windows-sciter:
+    if: ${{ !inputs.desktop-banner-test }}
     name: ${{ matrix.job.target }} (${{ matrix.job.os }})
     needs: [validate-update-metadata-keys]
     runs-on: ${{ matrix.job.os }}
@@ -1038,6 +1055,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        exclude:
+          - job:
+              arch: ${{ inputs.desktop-banner-test && 'x86_64' || 'none' }}
         job:
           - {
               target: x86_64-apple-darwin,
@@ -1250,6 +1270,19 @@ jobs:
             echo "MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}" >> "$GITHUB_ENV"
           fi
           ./build.py --flutter --hwcodec --unix-file-copy-paste ${{ matrix.job.extra-build-args }}
+
+      - name: Archive macOS banner test build
+        if: ${{ inputs.desktop-banner-test }}
+        run: tar -czf banner-macos.tar.gz -C flutter/build/macos/Build/Products/Release RustDesk.app
+
+      - name: Upload macOS banner test build
+        if: ${{ inputs.desktop-banner-test }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: banner-macos-arm64
+          path: banner-macos.tar.gz
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Test verified updates
         if: env.PUBLISH_UPDATE_METADATA == 'true'
@@ -1564,6 +1597,7 @@ jobs:
           files: rustdesk-${{ env.VERSION }}-unsigned.tar.gz
 
   build-rustdesk-android:
+    if: ${{ !inputs.desktop-banner-test }}
     needs: [generate-bridge]
     name: build rustdesk android apk ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
@@ -2084,6 +2118,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        exclude:
+          - job:
+              arch: ${{ inputs.desktop-banner-test && 'aarch64' || 'none' }}
         # use a high level qemu-user-static
         job:
           - {
