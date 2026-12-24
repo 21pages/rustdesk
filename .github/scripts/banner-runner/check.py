@@ -189,6 +189,12 @@ def banner_pending():
     remaining = desktop.windows()
     if remaining:
         shot("banner-after-peer-disconnect", remaining[0])
+        desktop.toggle(remaining[0])
+        dock = desktop.wait_window(folded)
+        desktop.toggle(dock)
+        restored = desktop.wait_window(lambda w: w.width / w.scale > 300)
+        check("B09-disconnected", close_enough(restored.rect, remaining[0].rect, 1),
+              "A retained disconnected tab still folds and restores without moving")
     record("B15-peer-disconnect", "observed", "Transport closed; screenshot records any retained CM tab for status review")
 
 

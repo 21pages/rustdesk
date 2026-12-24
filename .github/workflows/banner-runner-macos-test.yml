@@ -1,10 +1,11 @@
 name: Accept window banner - macOS native checks
-# Includes native focus, title dragging, opacity and folding-latency measurements.
 
 on:
   push:
     branches: [ci-accept-window-banner]
-    paths: [.github/workflows/banner-runner-macos-test.yml]
+    paths:
+      - .github/workflows/banner-runner-macos-test.yml
+      - .github/scripts/banner-runner/**
 
 permissions:
   contents: read

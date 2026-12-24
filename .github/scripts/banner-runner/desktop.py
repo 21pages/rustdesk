@@ -189,6 +189,7 @@ def focus_other_application():
 
 def screenshot(path, window):
     # Crop to the CM so runner desktop/account information is not exported.
+    hide_runner_consoles()
     image = ImageGrab.grab()
     screen_width, screen_height = mouse.size()
     ratio_x, ratio_y = image.width / screen_width, image.height / screen_height
@@ -199,7 +200,33 @@ def screenshot(path, window):
 
 
 def taskbar_screenshot(path):
+    hide_runner_consoles()
     image = ImageGrab.grab()
     logical_height = mouse.size().height
     height = round((140 if SYSTEM == "Darwin" else 60) * image.height / logical_height)
     image.crop((0, image.height - height, image.width, image.height)).save(path)
+
+
+def hide_runner_consoles():
+    # A transparent tab can expose the runner's provisioning console behind it.
+    if SYSTEM == "Windows":
+        callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+
+        @callback_type
+        def visit(handle, _):
+            name = ctypes.create_unicode_buffer(256)
+            user32.GetClassNameW(handle, name, len(name))
+            if name.value in ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"):
+                user32.ShowWindow(handle, 0)
+            return True
+
+        user32.EnumWindows(visit, 0)
+        time.sleep(0.2)
+    elif SYSTEM == "Darwin":
+        from AppKit import NSWorkspace
+        for app in NSWorkspace.sharedWorkspace().runningApplications():
+            if app.bundleIdentifier() in ("com.apple.Terminal", "com.googlecode.iterm2"):
+                app.hide()
+        time.sleep(0.2)
