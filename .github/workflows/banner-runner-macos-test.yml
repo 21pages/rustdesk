@@ -14,6 +14,6 @@ jobs:
   macos:
     uses: ./.github/workflows/banner-runner-test.yml
     with:
-      macos-only: true
+      platform: macos
       build-run: '51556802550'
       build-sha: 65ad405d241a85ee6e1ae5cf379d5cbd1a3f4f2d

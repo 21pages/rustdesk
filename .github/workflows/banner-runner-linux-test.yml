@@ -1,0 +1,16 @@
+name: Accept window banner - Linux native checks
+
+on:
+  push:
+    branches: [ci-accept-window-banner]
+    paths: [.github/workflows/banner-runner-linux-test.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  linux:
+    uses: ./.github/workflows/banner-runner-test.yml
+    with:
+      platform: linux

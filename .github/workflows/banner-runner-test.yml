@@ -1,11 +1,11 @@
-name: Accept window banner - native checks
+name: Accept window banner - Windows native checks
 
 on:
   workflow_call:
     inputs:
-      macos-only:
-        type: boolean
-        default: false
+      platform:
+        type: string
+        default: windows
       build-run:
         type: string
         default: '51552704975'
@@ -59,7 +59,7 @@ jobs:
       - name: Wait for this commit's native artifacts
         env:
           GH_TOKEN: ${{ github.token }}
-          REQUIRED_ARTIFACTS: ${{ inputs.macos-only && 'banner-macos-x64' || 'banner-windows-x64 rustdesk-1.5.5-x86_64.deb' }}
+          REQUIRED_ARTIFACTS: ${{ inputs.platform == 'macos' && 'banner-macos-x64' || inputs.platform == 'linux' && 'rustdesk-1.5.5-x86_64.deb' || 'banner-windows-x64' }}
         run: |
           for attempt in $(seq 1 190); do
             artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/artifacts" --jq '.artifacts[].name')
@@ -86,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.macos-only && '[{"os":"macos-26-intel","artifact":"banner-macos-x64"}]' || '[{"os":"ubuntu-24.04","artifact":"rustdesk-1.5.5-x86_64.deb"},{"os":"windows-2022","artifact":"banner-windows-x64"}]') }}
+        include: ${{ fromJSON(inputs.platform == 'macos' && '[{"os":"macos-26-intel","artifact":"banner-macos-x64"}]' || inputs.platform == 'linux' && '[{"os":"ubuntu-24.04","artifact":"rustdesk-1.5.5-x86_64.deb"}]' || '[{"os":"windows-2022","artifact":"banner-windows-x64"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
