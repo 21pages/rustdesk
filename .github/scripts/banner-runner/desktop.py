@@ -113,8 +113,8 @@ def windows():
             bounds = item["kCGWindowBounds"]
             result.append(Window(item["kCGWindowNumber"], *[bounds[k] for k in ("X", "Y", "Width", "Height")]))
     result = [w for w in result if w.width > 10 and w.height > 10]
-    if SYSTEM == "Linux" and result:
-        # GTK can map a fully transparent startup surface without the X11 opacity property.
+    if SYSTEM in ("Linux", "Darwin") and result:
+        # A fully transparent startup surface can be listed as an onscreen native window.
         # The disposable desktop has a fixed #527887 background, so inspect actual pixels.
         frame = ImageGrab.grab().convert("RGB")
         result = [w for w in result if frame.crop((w.x, w.y, w.right, w.bottom)).getextrema()
@@ -124,12 +124,15 @@ def windows():
 
 def wait_window(predicate=lambda w: True, timeout=15):
     end = time.monotonic() + timeout
+    last_bounds = []
     while time.monotonic() < end:
-        for window in windows():
+        visible = windows()
+        last_bounds = [w.rect for w in visible]
+        for window in visible:
             if predicate(window):
                 return window
         time.sleep(0.05)
-    raise AssertionError("Expected native CM window did not appear")
+    raise AssertionError(f"Expected native CM window did not appear; last visible bounds={last_bounds}")
 
 
 def workarea():

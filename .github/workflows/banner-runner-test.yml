@@ -147,6 +147,19 @@ jobs:
           tar -xzf artifact/banner-macos.tar.gz
           xattr -cr RustDesk.app
           codesign --force --deep --sign - RustDesk.app
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from PIL import Image
+          from AppKit import NSScreen, NSWorkspace
+          from Foundation import NSURL
+          background = Path(os.environ['RUNNER_TEMP']) / 'banner-desktop.png'
+          Image.new('RGB', (1920, 1080), (82, 120, 135)).save(background)
+          success, error = NSWorkspace.sharedWorkspace().setDesktopImageURL_forScreen_options_error_(
+              NSURL.fileURLWithPath_(str(background)), NSScreen.mainScreen(), {}, None)
+          if not success:
+              raise RuntimeError('Could not set the disposable desktop background')
+          PY
 
       - name: Exercise Linux native windows with real connections
         if: runner.os == 'Linux'

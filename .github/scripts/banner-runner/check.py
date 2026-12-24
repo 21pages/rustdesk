@@ -246,8 +246,11 @@ def ordinary():
     desktop.click(window, 80, window.height / window.scale - 26)
     if not peer.accepted.wait(15):
         raise AssertionError("Ordinary Accept click did not complete login")
-    time.sleep(1)
+    end = time.monotonic() + 5
     remaining = desktop.windows()
+    while remaining and time.monotonic() < end:
+        time.sleep(0.1)
+        remaining = desktop.windows()
     check("B18-minimize", not remaining, "Ordinary Accept minimizes the native CM instead of folding it")
     if remaining:
         shot("ordinary-after-accept", remaining[0])
