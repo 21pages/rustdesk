@@ -125,6 +125,7 @@ jobs:
           sudo apt-get install -y xvfb xauth openbox xcompmgr tint2 xdotool wmctrl dbus-x11 x11-utils x11-xserver-utils python3-tk scrot libgtk-3-0t64 libxdo3 libxcb-randr0 libxcb-shape0 libxcb-xfixes0 libasound2t64 libpulse0 libayatana-appindicator3-1
           dpkg-deb -x artifact/*.deb app
           ldd app/usr/share/rustdesk/rustdesk
+          ldd app/usr/share/rustdesk/lib/librustdesk.so
           touch "$RUNNER_TEMP/banner.Xauthority"
           chmod 600 "$RUNNER_TEMP/banner.Xauthority"
           xauth -f "$RUNNER_TEMP/banner.Xauthority" add :99 . "$(mcookie)"
@@ -156,6 +157,7 @@ jobs:
             tint2 > "$RUNNER_TEMP/tint2.log" 2>&1 &
             sleep 2
             xsetroot -solid "#527887"
+            app/usr/share/rustdesk/rustdesk --version
             python .github/scripts/banner-runner/check.py --app app/usr/share/rustdesk/rustdesk --output evidence
           '
 
