@@ -158,6 +158,7 @@ jobs:
             --setenv=XDG_SEAT=seat0 --setenv=XDG_VTNR=1 --setenv=GDK_BACKEND=x11 \
             --setenv="DISPLAY=$DISPLAY" --setenv="XAUTHORITY=$XAUTHORITY" \
             --setenv="PATH=$PATH" --setenv="LD_LIBRARY_PATH=$LD_LIBRARY_PATH" \
+            --setenv="BANNER_PYTHON=$pythonLocation/bin/python" \
             --setenv="RUNNER_TEMP=$RUNNER_TEMP" --setenv="BUILD_SHA=$BUILD_SHA" \
             --setenv="GITHUB_SHA=$GITHUB_SHA" --setenv="ImageOS=$ImageOS" \
             --setenv="ImageVersion=$ImageVersion" --setenv=GITHUB_ACTIONS=true \
@@ -176,7 +177,7 @@ jobs:
             sleep 2
             xsetroot -solid "#527887"
             app/usr/share/rustdesk/rustdesk --version
-            python .github/scripts/banner-runner/check.py --app app/usr/share/rustdesk/rustdesk --output evidence
+            "$BANNER_PYTHON" .github/scripts/banner-runner/check.py --app app/usr/share/rustdesk/rustdesk --output evidence
           '
 
       - name: Exercise Windows native windows with real connections
