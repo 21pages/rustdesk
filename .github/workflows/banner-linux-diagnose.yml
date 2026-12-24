@@ -1,0 +1,26 @@
+name: Accept window banner - Linux runtime dependencies
+
+on:
+  push:
+    branches: [ci-accept-window-banner]
+    paths: [.github/workflows/banner-linux-diagnose.yml]
+
+permissions:
+  actions: read
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: rustdesk-1.5.5-x86_64.deb
+          path: artifact
+          run-id: '51552704975'
+          github-token: ${{ github.token }}
+      - name: Inspect the built runtime without installing desktop packages
+        run: |
+          dpkg-deb -x artifact/*.deb app
+          ldd app/usr/share/rustdesk/lib/librustdesk.so
+          app/usr/share/rustdesk/rustdesk --version
