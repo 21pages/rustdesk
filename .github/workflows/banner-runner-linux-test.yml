@@ -1,10 +1,12 @@
 name: Accept window banner - Linux native checks
-# The test desktop includes a compositor and X11 utilities.
 
 on:
   push:
     branches: [ci-accept-window-banner]
-    paths: [.github/workflows/banner-runner-linux-test.yml]
+    paths:
+      - .github/workflows/banner-runner-linux-test.yml
+      - .github/workflows/banner-runner-test.yml
+      - .github/scripts/banner-runner/**
 
 permissions:
   contents: read
