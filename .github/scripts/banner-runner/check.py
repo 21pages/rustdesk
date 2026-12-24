@@ -27,6 +27,7 @@ output.mkdir(parents=True, exist_ok=True)
 results = []
 password = "Banner-" + secrets.token_urlsafe(24)
 peers = []
+application_log = Path(os.environ["RUNNER_TEMP"]) / "banner-application.log"
 
 
 def record(case, status, detail):
@@ -74,7 +75,8 @@ def start(banner, approve="click", hide=False):
     )
     (config / "RustDesk_local.toml").write_text('[options]\nlang = "en"\ntheme = "dark"\n')
     # Application logs stay on the disposable VM; they can contain generated IDs.
-    subprocess.Popen([str(app), "--server"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with application_log.open("w") as log_file:
+        subprocess.Popen([str(app), "--server"], stdout=log_file, stderr=log_file)
     end = time.monotonic() + 30
     while time.monotonic() < end:
         try:
@@ -258,6 +260,12 @@ try:
             scenario()
         except Exception as error:
             record(name, "blocked", str(error))
+            log_text = application_log.read_text(errors="replace") if application_log.exists() else ""
+            print("Application diagnostic categories:", [phrase for phrase in (
+                "GL context", "libGL error", "libEGL warning", "Failed to create",
+                "Unable to initialize", "Unhandled Exception", "Failed to load",
+                "Permission denied", "Failed to connect to connection manager")
+                if phrase in log_text], flush=True)
             if platform.system() == "Darwin":
                 import Quartz
                 cm = desktop.cm_pids()
