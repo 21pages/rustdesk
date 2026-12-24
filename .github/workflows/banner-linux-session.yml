@@ -1,0 +1,26 @@
+name: Accept window banner - Linux login session
+
+on:
+  push:
+    branches: [ci-accept-window-banner]
+    paths: [.github/workflows/banner-linux-session.yml]
+
+permissions: {}
+
+jobs:
+  session:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Register a real desktop login session on the disposable runner
+        run: |
+          sudo systemd-run --wait --pipe --collect --unit=banner-session \
+            --uid="$(id -un)" -p PAMName=login -p TTYPath=/dev/tty1 \
+            --setenv=XDG_SESSION_TYPE=x11 --setenv=XDG_SESSION_CLASS=user \
+            --setenv=XDG_SEAT=seat0 --setenv=XDG_VTNR=1 \
+            bash -euc '
+              test -n "$XDG_SESSION_ID"
+              loginctl show-session "$XDG_SESSION_ID" -p Type -p Class -p Seat -p Active
+              test "$(loginctl show-session "$XDG_SESSION_ID" -p Seat --value)" = seat0
+              test "$(loginctl show-session "$XDG_SESSION_ID" -p Active --value)" = yes
+            '
