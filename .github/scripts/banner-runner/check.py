@@ -267,6 +267,14 @@ def hide_ineligible():
     shot("stock-hide-option", window)
 
 
+if os.environ.get("TASKBAR"):
+    import taskbar
+    try:
+        taskbar.exercise(start, connect, output)
+    finally:
+        stop()
+    raise SystemExit(0)
+
 try:
     for name, scenario in [("banner-pending", banner_pending), ("banner-password", banner_password),
                            ("ordinary", ordinary), ("hide-ineligible", hide_ineligible)]:

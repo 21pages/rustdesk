@@ -119,6 +119,10 @@ jobs:
       - name: Install test peer and native input packages
         run: python -m pip install grpcio-tools==1.71.0 pyautogui==0.9.54 Pillow==11.1.0 psutil==7.0.0
 
+      - name: Install continuous desktop capture
+        if: inputs.taskbar != ''
+        run: python -m pip install mss==10.0.0
+
       - name: Generate the protocol test peer messages
         run: python -m grpc_tools.protoc -I libs/base/protos --python_out=.github/scripts/banner-runner libs/base/protos/message.proto
 
@@ -221,7 +225,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: banner-evidence-${{ matrix.os }}
+          name: banner-evidence-${{ inputs.taskbar || matrix.os }}
           path: evidence
           if-no-files-found: warn
           retention-days: 7

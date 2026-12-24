@@ -62,7 +62,7 @@ def cm_pids():
     return result
 
 
-def windows():
+def windows(visible_pixels=True):
     pids = cm_pids()
     result = []
     if SYSTEM == "Linux":
@@ -113,7 +113,7 @@ def windows():
             bounds = item["kCGWindowBounds"]
             result.append(Window(item["kCGWindowNumber"], *[bounds[k] for k in ("X", "Y", "Width", "Height")]))
     result = [w for w in result if w.width > 10 and w.height > 10]
-    if SYSTEM in ("Linux", "Darwin") and result:
+    if visible_pixels and SYSTEM in ("Linux", "Darwin") and result:
         # A fully transparent startup surface can be listed as an onscreen native window.
         # The disposable desktop has a fixed #527887 background, so inspect actual pixels.
         frame = ImageGrab.grab().convert("RGB")
