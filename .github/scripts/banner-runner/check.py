@@ -122,8 +122,9 @@ def banner_pending():
     anchored = close_enough([window.right, window.bottom], [area[0] + area[2], area[1] + area[3]])
     check("B01-placement", anchored and expanded(first),
           f"first observed={first.rect}; settled={window.rect}; workarea={area}")
-    check("B02-expanded", desktop.taskbar_hidden(window), "Native taskbar exclusion while expanded")
+    check("B02-expanded-style", desktop.taskbar_hidden(window), "Native taskbar exclusion flag while expanded; not a taskbar UI assertion")
     shot("banner-pending", window)
+    desktop.taskbar_screenshot(output / "taskbar-expanded.png")
     time.sleep(4)
     check("B07-pending", any(expanded(w) for w in desktop.windows()), "Pending approval remains visible after four seconds")
     baseline = window.rect
@@ -132,12 +133,13 @@ def banner_pending():
         desktop.toggle(window)
         dock = desktop.wait_window(folded, timeout=5)
         if cycle == 0:
-            check("B02-folded", desktop.taskbar_hidden(dock), "Native taskbar exclusion while folded")
+            check("B02-folded-style", desktop.taskbar_hidden(dock), "Native taskbar exclusion flag while folded; not a taskbar UI assertion")
             shot("banner-folded", dock)
+            desktop.taskbar_screenshot(output / "taskbar-folded.png")
         desktop.toggle(dock)
         window = desktop.wait_window(expanded, timeout=5)
         cycles.append(window.rect)
-    check("B03", all(close_enough(rect, baseline) for rect in cycles),
+    check("B03-pending", all(close_enough(rect, baseline, 1) for rect in cycles),
           {"cycles": 30, "baseline": baseline, "restored": cycles})
     record("B09-pending", "pass", "Manual folding and restoring work before Accept")
 
@@ -160,6 +162,16 @@ def banner_pending():
     desktop.toggle(dock)
     window = desktop.wait_window(expanded)
     shot("banner-connected", window)
+    baseline = window.rect
+    cycles = []
+    for _ in range(30):
+        desktop.toggle(window)
+        dock = desktop.wait_window(folded, timeout=5)
+        desktop.toggle(dock)
+        window = desktop.wait_window(expanded, timeout=5)
+        cycles.append(window.rect)
+    check("B03-connected", not peer.closed.is_set() and all(close_enough(rect, baseline, 1) for rect in cycles),
+          {"cycles": 30, "baseline": baseline, "restored": cycles})
     before = [window.right, window.bottom]
     peer.chat()
     chat = desktop.wait_window(lambda w: w.width / w.scale > 700)
@@ -188,11 +200,11 @@ def banner_password():
     shot("banner-password", window)
     desktop.toggle(window)
     window = desktop.wait_window(folded)
-    # Click an unrelated desktop location, then the folded icon once.
-    desktop.mouse.click(20, 100)
+    if not desktop.focus_other_application():
+        raise RuntimeError("Could not move native keyboard focus to another application")
     desktop.toggle(window)
     time.sleep(1)
-    check("B04-inactive-click", any(expanded(w) for w in desktop.windows()), "One native icon click after another desktop location had focus")
+    check("B04-inactive-click", any(expanded(w) for w in desktop.windows()), "One native icon click after another application had keyboard focus")
 
 
 def ordinary():

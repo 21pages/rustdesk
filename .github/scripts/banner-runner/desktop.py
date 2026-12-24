@@ -8,7 +8,6 @@ import time
 from dataclasses import dataclass
 
 import psutil
-import pyautogui as mouse
 from PIL import ImageGrab
 
 SYSTEM = platform.system()
@@ -22,6 +21,8 @@ if SYSTEM == "Windows":
     user32.IsIconic.argtypes = [wintypes.HWND]
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+
+import pyautogui as mouse
 
 
 @dataclass
@@ -154,6 +155,26 @@ def drag(window, dx, dy):
     time.sleep(0.5)
 
 
+def focus_other_application():
+    if SYSTEM == "Linux":
+        subprocess.Popen(["xmessage", "-geometry", "200x100+40+40", "CI focus target"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif SYSTEM == "Windows":
+        subprocess.Popen(["notepad.exe"])
+    else:
+        subprocess.run(["open", "-a", "TextEdit"], check=True)
+    time.sleep(2)
+    if SYSTEM == "Linux":
+        return int(run("xdotool", "getactivewindow", "getwindowpid")) not in cm_pids()
+    if SYSTEM == "Windows":
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
+        return pid.value not in cm_pids()
+    from AppKit import NSWorkspace
+    return NSWorkspace.sharedWorkspace().frontmostApplication().processIdentifier() not in cm_pids()
+
+
 def screenshot(path, window):
     # Crop to the CM so runner desktop/account information is not exported.
     image = ImageGrab.grab()
@@ -163,3 +184,10 @@ def screenshot(path, window):
            min(screen_width, window.right + 8), min(screen_height, window.bottom + 8)]
     image.crop(tuple(round(v * (ratio_x if i % 2 == 0 else ratio_y))
                      for i, v in enumerate(box))).save(path)
+
+
+def taskbar_screenshot(path):
+    image = ImageGrab.grab()
+    logical_height = mouse.size().height
+    height = round((140 if SYSTEM == "Darwin" else 60) * image.height / logical_height)
+    image.crop((0, image.height - height, image.width, image.height)).save(path)
