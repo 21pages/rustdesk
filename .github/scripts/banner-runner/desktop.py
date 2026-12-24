@@ -1,0 +1,165 @@
+"""Observe real native CM windows and send native mouse input."""
+
+import ctypes
+import platform
+import re
+import subprocess
+import time
+from dataclasses import dataclass
+
+import psutil
+import pyautogui as mouse
+from PIL import ImageGrab
+
+SYSTEM = platform.system()
+if SYSTEM == "Windows":
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+
+
+@dataclass
+class Window:
+    handle: int
+    x: float
+    y: float
+    width: float
+    height: float
+    scale: float = 1
+
+    @property
+    def right(self):
+        return self.x + self.width
+
+    @property
+    def bottom(self):
+        return self.y + self.height
+
+    @property
+    def rect(self):
+        return [self.x, self.y, self.width, self.height]
+
+
+def run(*args):
+    return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL).strip()
+
+
+def cm_pids():
+    result = set()
+    for proc in psutil.process_iter(["pid", "cmdline"]):
+        try:
+            if "--cm" in (proc.info["cmdline"] or []):
+                result.add(proc.pid)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+    return result
+
+
+def windows():
+    pids = cm_pids()
+    result = []
+    if SYSTEM == "Linux":
+        for line in run("wmctrl", "-lpG").splitlines():
+            fields = line.split(maxsplit=8)
+            if len(fields) < 8 or int(fields[2]) not in pids:
+                continue
+            handle = int(fields[0], 16)
+            state = run("xprop", "-id", str(handle), "_NET_WM_STATE")
+            if "_NET_WM_STATE_HIDDEN" in state:
+                continue
+            geometry = run("xdotool", "getwindowgeometry", "--shell", str(handle))
+            values = dict(line.split("=", 1) for line in geometry.splitlines())
+            result.append(Window(handle, *[int(values[k]) for k in ("X", "Y", "WIDTH", "HEIGHT")]))
+    elif SYSTEM == "Windows":
+        callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        @callback_type
+        def visit(handle, _):
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+            if pid.value in pids and user32.IsWindowVisible(handle) and not user32.IsIconic(handle):
+                bounds = wintypes.RECT()
+                user32.GetWindowRect(handle, ctypes.byref(bounds))
+                result.append(Window(handle, bounds.left, bounds.top,
+                                     bounds.right - bounds.left, bounds.bottom - bounds.top,
+                                     user32.GetDpiForWindow(handle) / 96))
+            return True
+
+        user32.EnumWindows(visit, 0)
+    else:
+        import Quartz
+        for item in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0):
+            if item.get("kCGWindowOwnerPID") not in pids or item.get("kCGWindowLayer") != 0:
+                continue
+            bounds = item["kCGWindowBounds"]
+            result.append(Window(item["kCGWindowNumber"], *[bounds[k] for k in ("X", "Y", "Width", "Height")]))
+    return [w for w in result if w.width > 10 and w.height > 10]
+
+
+def wait_window(predicate=lambda w: True, timeout=15):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        for window in windows():
+            if predicate(window):
+                return window
+        time.sleep(0.05)
+    raise AssertionError("Expected native CM window did not appear")
+
+
+def workarea():
+    if SYSTEM == "Linux":
+        values = run("xprop", "-root", "_NET_WORKAREA").split("=", 1)[1]
+        return [int(n) for n in re.findall(r"-?\d+", values)[:4]]
+    if SYSTEM == "Windows":
+        bounds = wintypes.RECT()
+        user32.SystemParametersInfoW(0x30, 0, ctypes.byref(bounds), 0)
+        return [bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top]
+    from AppKit import NSScreen
+    screen = NSScreen.mainScreen()
+    bounds, visible = screen.frame(), screen.visibleFrame()
+    return [visible.origin.x, bounds.size.height - visible.origin.y - visible.size.height,
+            visible.size.width, visible.size.height]
+
+
+def taskbar_hidden(window):
+    if SYSTEM == "Linux":
+        return "_NET_WM_STATE_SKIP_TASKBAR" in run("xprop", "-id", str(window.handle), "_NET_WM_STATE")
+    if SYSTEM == "Windows":
+        style = user32.GetWindowLongW(window.handle, -20)
+        return bool(style & 0x80) and not bool(style & 0x40000)
+    from AppKit import NSRunningApplication
+    policies = [NSRunningApplication.runningApplicationWithProcessIdentifier_(pid).activationPolicy()
+                for pid in cm_pids()]
+    return bool(policies) and all(policy != 0 for policy in policies)
+
+
+def click(window, x, y):
+    mouse.click(window.x + x * window.scale, window.y + y * window.scale)
+
+
+def toggle(window):
+    folded = window.width / window.scale < 50
+    click(window, 18, 20 if folded else window.height / window.scale - 116)
+
+
+def drag(window, dx, dy):
+    mouse.moveTo(window.x + 130 * window.scale, window.y + 16 * window.scale)
+    mouse.dragRel(dx, dy, duration=0.6)
+    time.sleep(0.5)
+
+
+def screenshot(path, window):
+    # Crop to the CM so runner desktop/account information is not exported.
+    image = ImageGrab.grab()
+    screen_width, screen_height = mouse.size()
+    ratio_x, ratio_y = image.width / screen_width, image.height / screen_height
+    box = [max(0, window.x - 8), max(0, window.y - 8),
+           min(screen_width, window.right + 8), min(screen_height, window.bottom + 8)]
+    image.crop(tuple(round(v * (ratio_x if i % 2 == 0 else ratio_y))
+                     for i, v in enumerate(box))).save(path)
