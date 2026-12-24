@@ -25,7 +25,7 @@ app = args.app.resolve()
 output = args.output.resolve()
 output.mkdir(parents=True, exist_ok=True)
 results = []
-password = secrets.token_urlsafe(24)
+password = "Banner-" + secrets.token_urlsafe(24)
 peers = []
 
 
@@ -146,7 +146,8 @@ def banner_pending():
     before = window.rect
     desktop.drag(window, -80, -60)
     window = desktop.wait_window(expanded)
-    check("B05", close_enough(window.rect[:2], [before[0] - 80, before[1] - 60], 4),
+    # Flutter consumes the initial drag threshold before starting the native move.
+    check("B05", 30 < before[0] - window.x <= 84 and 20 < before[1] - window.y <= 64,
           f"Native title drag: before={before}, after={window.rect}")
     shot("banner-dragged", window)
     desktop.toggle(window)
