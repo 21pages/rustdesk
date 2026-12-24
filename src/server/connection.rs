@@ -470,7 +470,6 @@ pub struct Connection<'a> {
     authed_conn_id: Option<self::raii::AuthedConnID>,
     file_remove_log_control: FileRemoveLogControl,
     last_supported_encoding: Option<SupportedEncoding>,
-    #[cfg(all(target_os = "linux", feature = "hwcodec"))]
     via_relay: bool,
     services_subed: bool,
     delayed_read_dir: Option<(String, bool)>,
@@ -593,7 +592,6 @@ impl Connection<'_> {
             control_permissions,
             controlled_context,
             is_kcp,
-            #[cfg(all(target_os = "linux", feature = "hwcodec"))]
             via_relay,
         } = meta;
         // Android is not supported yet, so we always set control_permissions to None.
@@ -709,7 +707,6 @@ impl Connection<'_> {
             authed_conn_id: None,
             file_remove_log_control: FileRemoveLogControl::new(id),
             last_supported_encoding: None,
-            #[cfg(all(target_os = "linux", feature = "hwcodec"))]
             via_relay,
             services_subed: false,
             delayed_read_dir: None,
@@ -2065,14 +2062,18 @@ impl Connection<'_> {
             self.tx_from_authed.clone(),
             self.lr.clone(),
         ));
-        #[cfg(all(target_os = "linux", feature = "hwcodec"))]
-        if matches!(
+        let public_video_relay = matches!(
             auth_conn_type,
             AuthConnType::Remote | AuthConnType::ViewCamera
         ) && crate::using_public_server()
             && ((self.via_relay && Config::get_option(keys::OPTION_RELAY_SERVER).is_empty())
-                || self.stream.webrtc_relayed().await == Some(true))
-        {
+                || self.stream.webrtc_relayed().await == Some(true));
+        if public_video_relay {
+            video_service::VIDEO_QOS
+                .lock()
+                .unwrap()
+                .set_public_relay(self.inner.id());
+            #[cfg(all(target_os = "linux", feature = "hwcodec"))]
             scrap::hwcodec::HwRamEncoder::set_public_relay(self.inner.id(), true);
         }
         self.session_last_recv_time = SESSIONS
@@ -2108,14 +2109,8 @@ impl Connection<'_> {
             pi.hostname = DEVICE_NAME.lock().unwrap().clone();
             pi.platform = "Android".into();
         }
-        #[cfg(all(target_os = "macos", not(feature = "unix-file-copy-paste")))]
         let mut platform_additions = serde_json::Map::new();
-        #[cfg(any(
-            target_os = "windows",
-            target_os = "linux",
-            all(target_os = "macos", feature = "unix-file-copy-paste")
-        ))]
-        let mut platform_additions = serde_json::Map::new();
+        platform_additions.insert("original_quality".into(), json!(!public_video_relay));
         #[cfg(target_os = "linux")]
         {
             if crate::platform::current_is_wayland() {
@@ -2171,10 +2166,7 @@ impl Connection<'_> {
             platform_additions.insert("support_view_camera".into(), json!(true));
         }
 
-        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-        if !platform_additions.is_empty() {
-            pi.platform_additions = serde_json::to_string(&platform_additions).unwrap_or("".into());
-        }
+        pi.platform_additions = json!(platform_additions).to_string();
 
         if self.is_port_forward() {
             pi.features = Some(Features {
@@ -5185,10 +5177,11 @@ impl Connection<'_> {
                 image_quality = q.value();
             }
             if image_quality > 0 {
-                video_service::VIDEO_QOS
-                    .lock()
-                    .unwrap()
-                    .user_image_quality(self.inner.id(), image_quality);
+                video_service::VIDEO_QOS.lock().unwrap().user_image_quality(
+                    self.inner.id(),
+                    image_quality,
+                    o.original_quality_qp,
+                );
             }
         }
         if o.custom_fps > 0 {
@@ -6322,6 +6315,7 @@ impl Connection<'_> {
     fn is_supported_decoding_only_option(option: &OptionMessage) -> bool {
         option.supported_decoding.is_some()
             && option.image_quality.enum_value() == Ok(ImageQuality::NotSet)
+            && option.original_quality_qp == 0
             && option.custom_image_quality == 0
             && option.custom_fps == 0
             && Self::is_bool_option_not_set(option.lock_after_session_end)
@@ -6448,6 +6442,7 @@ impl Connection<'_> {
         let mut violation = false;
         if option.image_quality.enum_value().is_ok() {
             scoped.image_quality = option.image_quality;
+            scoped.original_quality_qp = option.original_quality_qp;
         }
         if option.custom_image_quality >= 0 {
             scoped.custom_image_quality = option.custom_image_quality;
@@ -6483,6 +6478,7 @@ impl Connection<'_> {
 
     fn option_has_non_terminal_login_field(option: &OptionMessage) -> bool {
         option.image_quality.enum_value() != Ok(ImageQuality::NotSet)
+            || option.original_quality_qp != 0
             || option.custom_image_quality != 0
             || option.custom_fps != 0
             || option.supported_decoding.is_some()

@@ -957,6 +957,9 @@ class MainActivity : FlutterActivity() {
                 codecObject.put("mime_type", mime_type)
                 val caps = codec.getCapabilitiesForType(mime_type)
                 if (codec.isEncoder) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        codecObject.put("qp_bounds", caps.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_QpBounds))
+                    }
                     // Encoder's max_height and max_width are interchangeable
                     if (!caps.videoCapabilities.isSizeSupported(w,h) && !caps.videoCapabilities.isSizeSupported(h,w)) {
                         return@forEach

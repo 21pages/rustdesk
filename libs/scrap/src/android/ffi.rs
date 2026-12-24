@@ -224,6 +224,7 @@ pub struct MediaCodecInfo {
     pub mime_type: String,
     pub surface: bool,
     pub nv12: bool,
+    pub qp_bounds: Option<bool>,
     #[serde(default)]
     pub low_latency: Option<bool>, // api 30+, decoder
     pub min_bitrate: u32,

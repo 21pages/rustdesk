@@ -73,6 +73,11 @@ pub trait EncoderApi {
 
     fn bitrate(&self) -> u32;
 
+    /// Returns false when applying a new quantizer requires reopening the encoder.
+    fn set_qp(&mut self, _qp: u8) -> ResultType<bool> {
+        Ok(false)
+    }
+
     fn is_cqp(&self) -> bool {
         false
     }
@@ -170,6 +175,22 @@ impl Encoder {
                 }
             },
         }
+    }
+
+    pub fn original_quality(config: EncoderCfg, i444: bool, qp: u8) -> ResultType<Self> {
+        if !(1..=51).contains(&qp) {
+            bail!("Original quality QP out of range: {qp}");
+        }
+        let qp = Some(i32::from(qp));
+        let codec: Box<dyn EncoderApi> = match config {
+            EncoderCfg::VPX(_) => Box::new(VpxEncoder::new_with_qp(config, i444, qp)?),
+            EncoderCfg::AOM(_) => Box::new(AomEncoder::new_with_qp(config, i444, qp)?),
+            #[cfg(feature = "hwcodec")]
+            EncoderCfg::HWRAM(_) => Box::new(HwRamEncoder::new_with_qp(config, i444, qp)?),
+            #[cfg(feature = "vram")]
+            EncoderCfg::VRAM(_) => Box::new(VRamEncoder::new_with_qp(config, i444, qp)?),
+        };
+        Ok(Self { codec })
     }
 
     pub fn update(update: EncodingUpdate) {
@@ -900,6 +921,7 @@ pub const BR_SPEED: f32 = 0.5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Quality {
+    Original(u8),
     Best,
     Balanced,
     Low,
@@ -913,6 +935,13 @@ impl Default for Quality {
 }
 
 impl Quality {
+    pub fn original_qp(self) -> Option<u8> {
+        match self {
+            Self::Original(qp) => Some(qp),
+            _ => None,
+        }
+    }
+
     pub fn is_custom(&self) -> bool {
         match self {
             Quality::Custom(_) => true,
@@ -922,7 +951,7 @@ impl Quality {
 
     pub fn ratio(&self) -> f32 {
         match self {
-            Quality::Best => BR_BEST,
+            Quality::Original(_) | Quality::Best => BR_BEST,
             Quality::Balanced => BR_BALANCED,
             Quality::Low => BR_SPEED,
             Quality::Custom(v) => *v,
@@ -1158,4 +1187,44 @@ pub fn test_av1() {
             );
         });
     });
+}
+
+#[cfg(test)]
+mod original_quality_tests {
+    use super::*;
+    use hbb_common::protobuf::Message;
+
+    #[test]
+    fn manual_qp_changes_encoded_frame_size_for_each_software_codec() {
+        let vpx = |codec| {
+            EncoderCfg::VPX(VpxEncoderConfig {
+                width: 128,
+                height: 128,
+                codec,
+                quality: BR_BEST,
+                keyframe_interval: Some(1),
+            })
+        };
+        let av1 = EncoderCfg::AOM(AomEncoderConfig {
+            width: 128,
+            height: 128,
+            quality: BR_BEST,
+            keyframe_interval: Some(1),
+        });
+        // Encode the same textured keyframe twice so frame sizes reflect the quantizer.
+        let frame: Vec<_> = (0u32..128 * 128 * 3 / 2)
+            .map(|i| (i.wrapping_mul(2654435761) >> 24) as u8)
+            .collect();
+        for config in [vpx(VpxVideoCodecId::VP8), vpx(VpxVideoCodecId::VP9), av1] {
+            let mut encoder = Encoder::original_quality(config, false, 1).unwrap();
+            let fine = encoder
+                .encode_to_message(EncodeInput::YUV(&frame), 0)
+                .unwrap();
+            assert!(encoder.set_qp(51).unwrap());
+            let coarse = encoder
+                .encode_to_message(EncodeInput::YUV(&frame), 33)
+                .unwrap();
+            assert!(coarse.compute_size() < fine.compute_size());
+        }
+    }
 }

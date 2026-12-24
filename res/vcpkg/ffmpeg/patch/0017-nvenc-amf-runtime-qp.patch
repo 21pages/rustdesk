@@ -1,0 +1,138 @@
+--- a/libavcodec/nvenc.h
++++ b/libavcodec/nvenc.h
+@@ -261,6 +261,7 @@
+     int init_qp_b;
+     int init_qp_i;
+     int cqp;
++    int runtime_qp;
+     int qp_cb_offset;
+     int qp_cr_offset;
+     int weighted_pred;
+--- a/libavcodec/nvenc_h264.c
++++ b/libavcodec/nvenc_h264.c
+@@ -162,6 +162,7 @@
+     { "init_qpP",     "Initial QP value for P frame",       OFFSET(init_qp_p),    AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
+     { "init_qpB",     "Initial QP value for B frame",       OFFSET(init_qp_b),    AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
+     { "init_qpI",     "Initial QP value for I frame",       OFFSET(init_qp_i),    AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
++    { "runtime_qp",   "Change constant QP on the next frame", OFFSET(runtime_qp), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, 51, VE },
+     { "qp",           "Constant quantization parameter rate control method",
+                                                             OFFSET(cqp),          AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
+     { "qp_cb_offset", "Quantization parameter offset for cb channel",
+--- a/libavcodec/nvenc_hevc.c
++++ b/libavcodec/nvenc_hevc.c
+@@ -152,6 +152,7 @@
+     { "init_qpP",     "Initial QP value for P frame",       OFFSET(init_qp_p),    AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
+     { "init_qpB",     "Initial QP value for B frame",       OFFSET(init_qp_b),    AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
+     { "init_qpI",     "Initial QP value for I frame",       OFFSET(init_qp_i),    AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
++    { "runtime_qp",   "Change constant QP on the next frame", OFFSET(runtime_qp), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, 51, VE },
+     { "qp",           "Constant quantization parameter rate control method",
+                                                             OFFSET(cqp),          AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
+     { "qp_cb_offset", "Quantization parameter offset for cb channel",
+--- a/libavcodec/nvenc.c
++++ b/libavcodec/nvenc.c
+@@ -2680,6 +2680,29 @@
+     return res;
+ }
+ 
++static int update_constant_qp(AVCodecContext *avctx)
++{
++    NvencContext *ctx = avctx->priv_data;
++    NV_ENC_RECONFIGURE_PARAMS params = { 0 };
++    NV_ENC_CONFIG config;
++    NVENCSTATUS ret;
++
++    if (ctx->runtime_qp <= 0 || ctx->rc != NV_ENC_PARAMS_RC_CONSTQP)
++        return 0;
++    config = ctx->encode_config;
++    config.rcParams.constQP.qpIntra = config.rcParams.constQP.qpInterP =
++        config.rcParams.constQP.qpInterB = ctx->runtime_qp;
++    params.version = NV_ENC_RECONFIGURE_PARAMS_VER;
++    params.reInitEncodeParams = ctx->init_encode_params;
++    params.reInitEncodeParams.encodeConfig = &config;
++    ret = ctx->nvenc_dload_funcs.nvenc_funcs.nvEncReconfigureEncoder(ctx->nvencoder, &params);
++    if (ret != NV_ENC_SUCCESS)
++        return nvenc_print_error(avctx, ret, "failed to set constant QP");
++    ctx->encode_config.rcParams.constQP = config.rcParams.constQP;
++    ctx->runtime_qp = -1;
++    return 0;
++}
++
+ static void reconfig_encoder(AVCodecContext *avctx, const AVFrame *frame)
+ {
+     NvencContext *ctx = avctx->priv_data;
+--- a/libavcodec/nvenc.c
++++ b/libavcodec/nvenc.c
+@@ -2824,7 +2824,9 @@
+ 
+         reconfig_encoder(avctx, frame);
+ 
+-        res = nvenc_upload_frame(avctx, frame, in_surf);
++        res = update_constant_qp(avctx);
++        if (!res)
++            res = nvenc_upload_frame(avctx, frame, in_surf);
+ 
+         res2 = nvenc_pop_context(avctx);
+         if (res2 < 0)
+--- a/libavcodec/amfenc.h
++++ b/libavcodec/amfenc.h
+@@ -116,6 +116,7 @@
+     int                 qvbr_quality_level;
+     int                 hw_high_motion_quality_boost;
+     int64_t             av_bitrate;
++    int                 runtime_qp;
+ 
+     // HEVC - specific options
+ 
+--- a/libavcodec/amfenc_h264.c
++++ b/libavcodec/amfenc_h264.c
+@@ -97,6 +97,7 @@
+     { "frame_skipping", "Rate Control Based Frame Skip",        OFFSET(skip_frame),         AV_OPT_TYPE_BOOL, { .i64 = -1 }, -1, 1, VE },
+ 
+     /// QP Values
++    { "runtime_qp", "Change constant QP on the next frame", OFFSET(runtime_qp), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, 51, VE },
+     { "qp_i",           "Quantization Parameter for I-Frame",   OFFSET(qp_i),               AV_OPT_TYPE_INT, { .i64 = -1 }, -1, 51, VE },
+     { "qp_p",           "Quantization Parameter for P-Frame",   OFFSET(qp_p),               AV_OPT_TYPE_INT, { .i64 = -1 }, -1, 51, VE },
+     { "qp_b",           "Quantization Parameter for B-Frame",   OFFSET(qp_b),               AV_OPT_TYPE_INT, { .i64 = -1 }, -1, 51, VE },
+--- a/libavcodec/amfenc_hevc.c
++++ b/libavcodec/amfenc_hevc.c
+@@ -95,6 +95,7 @@
+     { "min_qp_p",       "min quantization parameter for P-frame",   OFFSET(min_qp_p),      AV_OPT_TYPE_INT, { .i64 = -1  }, -1, 51, VE },
+     { "max_qp_p",       "max quantization parameter for P-frame",   OFFSET(max_qp_p),      AV_OPT_TYPE_INT, { .i64 = -1  }, -1, 51, VE },
+     { "qp_p",           "quantization parameter for P-frame",       OFFSET(qp_p),          AV_OPT_TYPE_INT, { .i64 = -1  }, -1, 51, VE },
++    { "runtime_qp", "Change constant QP on the next frame", OFFSET(runtime_qp), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, 51, VE },
+     { "qp_i",           "quantization parameter for I-frame",       OFFSET(qp_i),          AV_OPT_TYPE_INT, { .i64 = -1  }, -1, 51, VE },
+     { "skip_frame",     "Rate Control Based Frame Skip",            OFFSET(skip_frame),    AV_OPT_TYPE_BOOL,{ .i64 = -1 },  -1, 1, VE },
+     { "me_half_pel",    "Enable ME Half Pixel",                     OFFSET(me_half_pel),   AV_OPT_TYPE_BOOL,{ .i64 = -1 },  -1, 1, VE },
+--- a/libavcodec/amfenc.c
++++ b/libavcodec/amfenc.c
+@@ -645,6 +645,15 @@
+ {
+     AmfContext *ctx = avctx->priv_data;
+     AMF_RESULT  res = AMF_OK;
++
++    if (ctx->runtime_qp > 0) {
++        int h264 = avctx->codec_id == AV_CODEC_ID_H264;
++        AMF_ASSIGN_PROPERTY_INT64(res, ctx->encoder, h264 ? AMF_VIDEO_ENCODER_QP_I : AMF_VIDEO_ENCODER_HEVC_QP_I, ctx->runtime_qp);
++        AMF_RETURN_IF_FALSE(ctx, res == AMF_OK, AVERROR_EXTERNAL, "Cannot change I-frame QP: %d", res);
++        AMF_ASSIGN_PROPERTY_INT64(res, ctx->encoder, h264 ? AMF_VIDEO_ENCODER_QP_P : AMF_VIDEO_ENCODER_HEVC_QP_P, ctx->runtime_qp);
++        AMF_RETURN_IF_FALSE(ctx, res == AMF_OK, AVERROR_EXTERNAL, "Cannot change P-frame QP: %d", res);
++        ctx->runtime_qp = -1;
++    }
+ 
+     if (ctx->av_bitrate != avctx->bit_rate) {
+         av_log(ctx, AV_LOG_INFO, "change bitrate from %d to %d\n", ctx->av_bitrate, avctx->bit_rate);
+--- a/libavcodec/amfenc.c
++++ b/libavcodec/amfenc.c
+@@ -680,10 +680,10 @@
+     int         query_output_data_flag = 0;
+     AMF_RESULT  res_resubmit;
+ 
+-    reconfig_encoder(avctx);
+-
+     if (!ctx->encoder)
+         return AVERROR(EINVAL);
++    if ((ret = reconfig_encoder(avctx)) < 0)
++        return ret;
+ 
+     if (!frame->buf[0]) {
+         ret = ff_encode_get_frame(avctx, frame);

@@ -592,9 +592,9 @@ class QualityMonitor: Reactor.Component
             <div>
                 Delay: {qualityMonitorData[2]} ms
             </div>
-            <div>
+            {qualityMonitorData[3] !== 0 ? <div>
                 Target Bitrate: {qualityMonitorData[3]}kb
-            </div>
+            </div> : ""}
             <div>
                 Codec: {qualityMonitorData[4]}
             </div>

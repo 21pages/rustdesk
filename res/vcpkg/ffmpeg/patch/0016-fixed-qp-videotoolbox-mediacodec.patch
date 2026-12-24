@@ -1,0 +1,80 @@
+--- a/libavcodec/videotoolboxenc.c
++++ b/libavcodec/videotoolboxenc.c
+@@ -263,6 +263,7 @@
+     int frames_before;
+     int frames_after;
+     int constant_bit_rate;
++    int constant_qp;
+ 
+     int allow_sw;
+     int require_sw;
+@@ -1235,7 +1236,19 @@
+         return AVERROR_EXTERNAL;
+     }
+ 
+-    if (avctx->flags & AV_CODEC_FLAG_QSCALE) {
++    if (vtctx->constant_qp > 0) {
++        CFNumberRef qp = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &vtctx->constant_qp);
++        if (!qp)
++            return AVERROR(ENOMEM);
++        status = VTSessionSetProperty(vtctx->session, compat_keys.kVTCompressionPropertyKey_MinAllowedFrameQP, qp);
++        if (!status)
++            status = VTSessionSetProperty(vtctx->session, compat_keys.kVTCompressionPropertyKey_MaxAllowedFrameQP, qp);
++        CFRelease(qp);
++        if (status) {
++            av_log(avctx, AV_LOG_ERROR, "Cannot set fixed frame QP: %d\n", status);
++            return AVERROR_EXTERNAL;
++        }
++    } else if (avctx->flags & AV_CODEC_FLAG_QSCALE) {
+         quality = quality >= 100 ? 1.0 : quality / 100;
+         quality_num = CFNumberCreate(kCFAllocatorDefault,
+                                      kCFNumberFloat32Type,
+@@ -2970,6 +2983,7 @@
+ 
+     { "a53cc", "Use A53 Closed Captions (if available)", OFFSET(a53_cc), AV_OPT_TYPE_BOOL, {.i64 = 1}, 0, 1, VE },
+ 
++    { "constant_qp", "Require a fixed frame quantizer", OFFSET(constant_qp), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, 51, VE },
+     { "constant_bit_rate", "Require constant bit rate (macOS 13 or newer)", OFFSET(constant_bit_rate), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
+     { "max_slice_bytes", "Set the maximum number of bytes in an H.264 slice.", OFFSET(max_slice_bytes), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, INT_MAX, VE },
+     COMMON_OPTIONS
+@@ -3014,6 +3028,7 @@
+ 
+     { "alpha_quality", "Compression quality for the alpha channel", OFFSET(alpha_quality), AV_OPT_TYPE_DOUBLE, { .dbl = 0.0 }, 0.0, 1.0, VE },
+ 
++    { "constant_qp", "Require a fixed frame quantizer", OFFSET(constant_qp), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, 51, VE },
+     { "constant_bit_rate", "Require constant bit rate (macOS 13 or newer)", OFFSET(constant_bit_rate), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
+ 
+     COMMON_OPTIONS
+--- a/libavcodec/mediacodecenc.c
++++ b/libavcodec/mediacodecenc.c
+@@ -73,6 +73,7 @@
+     AVBSFContext *bsf;
+ 
+     int bitrate_mode;
++    int constant_qp;
+     int level;
+     int pts_as_dts;
+     int extract_extradata;
+@@ -311,6 +312,14 @@
+     if (ret != COLOR_TRANSFER_UNSPECIFIED)
+         ff_AMediaFormat_setInt32(format, "color-transfer", ret);
+ 
++    if (s->constant_qp > 0) {
++        static const char *const bounds[] = {
++            "video-qp-i-min", "video-qp-i-max", "video-qp-p-min",
++            "video-qp-p-max", "video-qp-b-min", "video-qp-b-max"
++        };
++        for (int i = 0; i < FF_ARRAY_ELEMS(bounds); i++)
++            ff_AMediaFormat_setInt32(format, bounds[i], s->constant_qp);
++    }
+     if (avctx->bit_rate)
+         ff_AMediaFormat_setInt32(format, "bitrate", avctx->bit_rate);
+     if (s->bitrate_mode >= 0) {
+@@ -760,6 +769,7 @@
+                     OFFSET(use_ndk_codec), AV_OPT_TYPE_BOOL, {.i64 = -1}, -1, 1, VE },                      \
+     { "codec_name", "Select codec by name",                                                                 \
+                     OFFSET(name), AV_OPT_TYPE_STRING, {0}, 0, 0, VE },                                      \
++    { "constant_qp", "Require a fixed quantizer", OFFSET(constant_qp), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, 51, VE }, \
+     { "bitrate_mode", "Bitrate control method",                                                             \
+                     OFFSET(bitrate_mode), AV_OPT_TYPE_INT, {.i64 = -1}, -1, INT_MAX, VE, .unit = "bitrate_mode" },  \
+     { "cq", "Constant quality mode",                                                                                \

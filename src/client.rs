@@ -3395,6 +3395,7 @@ impl LoginConfigHandler {
         let q = self.image_quality.clone();
         if let Some(q) = self.get_image_quality_enum(&q, ignore_default) {
             msg.image_quality = q.into();
+            msg.original_quality_qp = self.original_quality_qp(&self.image_quality);
         } else if q == "custom" {
             let config = self.load_config();
             let allow_more = !crate::using_public_server() || self.direct == Some(true);
@@ -3459,6 +3460,18 @@ impl LoginConfigHandler {
         )
     }
 
+    fn original_quality_qp(&self, value: &str) -> u32 {
+        if value == "original-quality" {
+            self.options
+                .get(keys::OPTION_ORIGINAL_QUALITY_QP)
+                .and_then(|value| value.parse().ok())
+                .filter(|qp| (1..=51).contains(qp))
+                .unwrap_or(16)
+        } else {
+            0
+        }
+    }
+
     /// Parse the image quality option.
     /// Return [`ImageQuality`] if the option is valid, otherwise return `None`.
     ///
@@ -3469,7 +3482,7 @@ impl LoginConfigHandler {
     fn get_image_quality_enum(&self, q: &str, ignore_default: bool) -> Option<ImageQuality> {
         if q == "low" {
             Some(ImageQuality::Low)
-        } else if q == "best" {
+        } else if matches!(q, "best" | "original-quality") {
             Some(ImageQuality::Best)
         } else if q == "balanced" {
             if ignore_default {
@@ -3581,6 +3594,7 @@ impl LoginConfigHandler {
             let mut misc = Misc::new();
             misc.set_option(OptionMessage {
                 image_quality: q.into(),
+                original_quality_qp: self.original_quality_qp(&value),
                 ..Default::default()
             });
             let mut msg_out = Message::new();
@@ -5835,6 +5849,28 @@ mod webrtc_race_tests {
 #[cfg(test)]
 #[path = "client/tests/trusted_devices_tests.rs"]
 mod trusted_devices_tests;
+
+#[cfg(test)]
+mod image_quality_tests {
+    use super::*;
+
+    #[test]
+    fn original_quality_advertises_best_to_older_hosts() {
+        let mut login = LoginConfigHandler::default();
+        login.config.image_quality = "original-quality".into();
+        let options = login.get_option_message(true).unwrap();
+        assert_eq!(options.image_quality.enum_value(), Ok(ImageQuality::Best));
+        assert_eq!(options.original_quality_qp, 16);
+        login
+            .config
+            .options
+            .insert(keys::OPTION_ORIGINAL_QUALITY_QP.into(), "27".into());
+        assert_eq!(
+            login.get_option_message(true).unwrap().original_quality_qp,
+            27
+        );
+    }
+}
 
 #[cfg(test)]
 mod auto_login_tests {

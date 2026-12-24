@@ -439,6 +439,7 @@ const kScrollModeReverse = 'reverse';
 
 /// [kRemoteImageQualityBest] Best image quality.
 const kRemoteImageQualityBest = 'best';
+const kRemoteImageQualityOriginal = 'original-quality';
 
 /// [kRemoteImageQualityBalanced] Balanced image quality, mid performance.
 const kRemoteImageQualityBalanced = 'balanced';

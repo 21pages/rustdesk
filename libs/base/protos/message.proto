@@ -700,6 +700,8 @@ message OptionMessage {
   BoolOption disable_camera = 17;
   BoolOption terminal_persistent = 18;
   BoolOption show_my_cursor = 19;
+  // Sent alongside Best so older hosts still apply a supported quality preset.
+  uint32 original_quality_qp = 20; // 1..51, zero means the regular preset
 }
 
 message TestDelay {

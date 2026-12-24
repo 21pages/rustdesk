@@ -260,6 +260,7 @@ impl UserDelay {
 // User session data structure
 #[derive(Default, Debug, Clone)]
 struct UserData {
+    public_relay: bool,
     auto_adjust_fps: Option<u32>, // reserve for compatibility
     custom_fps: Option<u32>,
     quality: Option<(i64, Quality)>, // (time, quality)
@@ -432,12 +433,20 @@ impl VideoQoS {
         }
     }
 
-    pub fn user_image_quality(&mut self, id: i32, image_quality: i32) {
+    pub fn set_public_relay(&mut self, id: i32) {
+        if let Some(user) = self.users.get_mut(&id) {
+            user.public_relay = true;
+        }
+    }
+
+    pub fn user_image_quality(&mut self, id: i32, image_quality: i32, qp: u32) {
         let convert_quality = |q: i32| -> Quality {
             if q == ImageQuality::Balanced.value() {
                 Quality::Balanced
             } else if q == ImageQuality::Low.value() {
                 Quality::Low
+            } else if (1..=51).contains(&qp) && q == ImageQuality::Best.value() {
+                Quality::Original(qp as u8)
             } else if q == ImageQuality::Best.value() {
                 Quality::Best
             } else {
@@ -675,14 +684,20 @@ impl VideoQoS {
 
     // Get latest quality settings from all users
     pub fn latest_quality(&self) -> Quality {
-        self.users
+        let quality = self
+            .users
             .iter()
             .map(|(_, u)| u.quality)
             .filter(|q| *q != None)
             .max_by(|a, b| a.unwrap_or_default().0.cmp(&b.unwrap_or_default().0))
             .flatten()
             .unwrap_or((0, Quality::Balanced))
-            .1
+            .1;
+        if matches!(quality, Quality::Original(_)) && self.users.values().any(|u| u.public_relay) {
+            Quality::Best
+        } else {
+            quality
+        }
     }
 
     // Lowest ratio the latest quality allows: keeps about 1Mbps at high resolutions.
@@ -694,7 +709,7 @@ impl VideoQoS {
             None
         };
         match self.latest_quality() {
-            Quality::Best => {
+            Quality::Original(_) | Quality::Best => {
                 let mut min = BR_BEST / 2.5;
                 if let Some(ratio_1mbps) = ratio_1mbps {
                     if min > ratio_1mbps {
@@ -885,6 +900,21 @@ impl RttCalculator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn original_quality_follows_viewers_and_public_relay_limits() {
+        let mut qos = VideoQoS::default();
+        qos.users.insert(1, UserData::default());
+        qos.user_image_quality(1, ImageQuality::Best.value(), 22);
+        assert_eq!(qos.latest_quality(), Quality::Original(22));
+        qos.users.insert(2, UserData::default());
+        qos.set_public_relay(2);
+        assert_eq!(qos.latest_quality(), Quality::Best);
+        qos.on_connection_close(2);
+        assert_eq!(qos.latest_quality(), Quality::Original(22));
+        qos.user_image_quality(1, ImageQuality::Best.value(), 0);
+        assert_eq!(qos.latest_quality(), Quality::Best);
+    }
 
     fn stable_qos() -> VideoQoS {
         let mut qos = VideoQoS::default();

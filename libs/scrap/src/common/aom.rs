@@ -149,7 +149,15 @@ mod webrtc {
         call_ctl!(ctx, AV1E_SET_ENABLE_TPL_MODEL, 0);
         call_ctl!(ctx, AV1E_SET_DELTAQ_MODE, 0);
         call_ctl!(ctx, AV1E_SET_ENABLE_ORDER_HINT, 0);
-        call_ctl!(ctx, AV1E_SET_AQ_MODE, 3);
+        call_ctl!(
+            ctx,
+            AV1E_SET_AQ_MODE,
+            if cfg.rc_end_usage == aom_rc_mode::AOM_Q {
+                0
+            } else {
+                3
+            }
+        );
         call_ctl!(ctx, AOME_SET_MAX_INTRA_BITRATE_PCT, 300);
         call_ctl!(ctx, AV1E_SET_COEFF_COST_UPD_FREQ, 3);
         call_ctl!(ctx, AV1E_SET_MODE_COST_UPD_FREQ, 3);
@@ -201,15 +209,21 @@ mod webrtc {
     }
 }
 
-impl EncoderApi for AomEncoder {
-    fn new(cfg: crate::codec::EncoderCfg, i444: bool) -> ResultType<Self>
-    where
-        Self: Sized,
-    {
+impl AomEncoder {
+    pub(super) fn new_with_qp(
+        cfg: crate::codec::EncoderCfg,
+        i444: bool,
+        qp: Option<i32>,
+    ) -> ResultType<Self> {
         match cfg {
             crate::codec::EncoderCfg::AOM(config) => {
                 let i = call_aom_ptr!(aom_codec_av1_cx());
-                let c = webrtc::enc_cfg(i, config, i444)?;
+                let mut c = webrtc::enc_cfg(i, config, i444)?;
+                if let Some(qp) = qp {
+                    c.rc_end_usage = aom_rc_mode::AOM_Q;
+                    c.rc_min_quantizer = qp as _;
+                    c.rc_max_quantizer = qp as _;
+                }
 
                 let mut ctx = Default::default();
                 // Flag options: AOM_CODEC_USE_PSNR and AOM_CODEC_USE_HIGHBITDEPTH
@@ -222,6 +236,13 @@ impl EncoderApi for AomEncoder {
                     AOM_ENCODER_ABI_VERSION as _
                 ));
                 webrtc::set_controls(&mut ctx, &c)?;
+                if let Some(qp) = qp {
+                    call_aom!(aom_codec_control(
+                        &mut ctx,
+                        aome_enc_control_id::AOME_SET_CQ_LEVEL as _,
+                        qp
+                    ));
+                }
                 Ok(Self {
                     ctx,
                     width: config.width as _,
@@ -232,6 +253,15 @@ impl EncoderApi for AomEncoder {
             }
             _ => Err(anyhow!("encoder type mismatch")),
         }
+    }
+}
+
+impl EncoderApi for AomEncoder {
+    fn new(cfg: crate::codec::EncoderCfg, i444: bool) -> ResultType<Self>
+    where
+        Self: Sized,
+    {
+        Self::new_with_qp(cfg, i444, None)
     }
 
     fn encode_to_message(&mut self, input: EncodeInput, ms: i64) -> ResultType<VideoFrame> {
@@ -271,6 +301,23 @@ impl EncoderApi for AomEncoder {
     fn bitrate(&self) -> u32 {
         let c = unsafe { *self.ctx.config.enc.to_owned() };
         c.rc_target_bitrate
+    }
+
+    fn set_qp(&mut self, qp: u8) -> ResultType<bool> {
+        let mut c = unsafe { *self.ctx.config.enc };
+        c.rc_min_quantizer = qp.into();
+        c.rc_max_quantizer = qp.into();
+        call_aom!(aom_codec_enc_config_set(&mut self.ctx, &c));
+        call_aom!(aom_codec_control(
+            &mut self.ctx,
+            aome_enc_control_id::AOME_SET_CQ_LEVEL as _,
+            i32::from(qp)
+        ));
+        Ok(true)
+    }
+
+    fn is_cqp(&self) -> bool {
+        unsafe { (*self.ctx.config.enc).rc_end_usage == aom_rc_mode::AOM_Q }
     }
 
     fn support_changing_quality(&self) -> bool {

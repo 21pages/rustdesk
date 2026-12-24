@@ -852,14 +852,38 @@ Future<List<TRadioMenu<String>>> toolbarViewStyle(
 
 Future<List<TRadioMenu<String>>> toolbarImageQuality(
     BuildContext context, String id, FFI ffi) async {
-  final groupValue =
+  final supportsOriginal =
+      ffi.ffiModel.pi.platformAdditions['original_quality'] == true;
+  final savedQuality =
       await bind.sessionGetImageQuality(sessionId: ffi.sessionId) ?? '';
+  final groupValue =
+      !supportsOriginal && savedQuality == kRemoteImageQualityOriginal
+          ? kRemoteImageQualityBest
+          : savedQuality;
   onChanged(String? value) async {
     if (value == null) return;
     await bind.sessionSetImageQuality(sessionId: ffi.sessionId, value: value);
   }
 
   return _registerRadioMenuShortcuts(ffi, [
+    if (supportsOriginal)
+      TRadioMenu<String>(
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(translate('Original image quality')),
+          if (groupValue == kRemoteImageQualityOriginal)
+            IconButton(
+              tooltip: 'QP',
+              icon: const Icon(Icons.tune, size: 18),
+              onPressed: () => originalImageQualityDialog(ffi),
+            ),
+        ]),
+        value: kRemoteImageQualityOriginal,
+        groupValue: groupValue,
+        onChanged: (value) async {
+          await onChanged(value);
+          await originalImageQualityDialog(ffi);
+        },
+      ),
     TRadioMenu<String>(
         child: Text(translate('Good image quality')),
         value: kRemoteImageQualityBest,

@@ -56,11 +56,12 @@ pub struct VpxDecoder {
     ctx: vpx_codec_ctx_t,
 }
 
-impl EncoderApi for VpxEncoder {
-    fn new(cfg: crate::codec::EncoderCfg, i444: bool) -> ResultType<Self>
-    where
-        Self: Sized,
-    {
+impl VpxEncoder {
+    pub(super) fn new_with_qp(
+        cfg: crate::codec::EncoderCfg,
+        i444: bool,
+        qp: Option<i32>,
+    ) -> ResultType<Self> {
         match cfg {
             crate::codec::EncoderCfg::VPX(config) => {
                 let i = match config.codec {
@@ -97,6 +98,12 @@ impl EncoderApi for VpxEncoder {
                 let (q_min, q_max) = Self::calc_q_values(config.quality);
                 c.rc_min_quantizer = q_min;
                 c.rc_max_quantizer = q_max;
+                if let Some(qp) = qp {
+                    c.rc_end_usage = vpx_rc_mode::VPX_Q;
+                    c.rc_min_quantizer = qp as _;
+                    c.rc_max_quantizer = qp as _;
+                    c.rc_dropframe_thresh = 0;
+                }
                 c.rc_target_bitrate =
                     Self::bitrate(config.width as _, config.height as _, config.quality);
                 // https://chromium.googlesource.com/webm/libvpx/+/refs/heads/main/vp9/common/vp9_enums.h#29
@@ -124,6 +131,9 @@ impl EncoderApi for VpxEncoder {
                     VPX_ENCODER_ABI_VERSION as _
                 ));
 
+                if let Some(qp) = qp {
+                    call_vpx!(vpx_codec_control_(&mut ctx, VP8E_SET_CQ_LEVEL as _, qp));
+                }
                 if config.codec == VpxVideoCodecId::VP9 {
                     // set encoder internal speed settings
                     // in ffmpeg, it is --speed option
@@ -181,6 +191,15 @@ impl EncoderApi for VpxEncoder {
             _ => Err(anyhow!("encoder type mismatch")),
         }
     }
+}
+
+impl EncoderApi for VpxEncoder {
+    fn new(cfg: crate::codec::EncoderCfg, i444: bool) -> ResultType<Self>
+    where
+        Self: Sized,
+    {
+        Self::new_with_qp(cfg, i444, None)
+    }
 
     fn encode_to_message(&mut self, input: EncodeInput, ms: i64) -> ResultType<VideoFrame> {
         let mut frames = Vec::new();
@@ -224,6 +243,23 @@ impl EncoderApi for VpxEncoder {
     fn bitrate(&self) -> u32 {
         let c = unsafe { *self.ctx.config.enc.to_owned() };
         c.rc_target_bitrate
+    }
+
+    fn set_qp(&mut self, qp: u8) -> ResultType<bool> {
+        let mut c = unsafe { *self.ctx.config.enc };
+        c.rc_min_quantizer = qp.into();
+        c.rc_max_quantizer = qp.into();
+        call_vpx!(vpx_codec_enc_config_set(&mut self.ctx, &c));
+        call_vpx!(vpx_codec_control_(
+            &mut self.ctx,
+            VP8E_SET_CQ_LEVEL as _,
+            i32::from(qp)
+        ));
+        Ok(true)
+    }
+
+    fn is_cqp(&self) -> bool {
+        unsafe { (*self.ctx.config.enc).rc_end_usage == vpx_rc_mode::VPX_Q }
     }
 
     fn support_changing_quality(&self) -> bool {

@@ -1837,6 +1837,54 @@ void showConfirmSwitchSidesDialog(
   });
 }
 
+Future<void> originalImageQualityDialog(FFI ffi) async {
+  const key = 'original-quality-qp';
+  final sessionId = ffi.sessionId;
+  final saved = int.tryParse(
+    await bind.sessionGetOption(sessionId: sessionId, arg: key) ?? '',
+  );
+  var qp = saved != null && saved >= 1 && saved <= 51 ? saved : 16;
+  ffi.dialogManager.show((setState, close, context) {
+    submit() async {
+      await bind.sessionPeerOption(
+        sessionId: sessionId,
+        name: key,
+        value: qp.toString(),
+      );
+      await bind.sessionSetImageQuality(
+        sessionId: sessionId,
+        value: kRemoteImageQualityOriginal,
+      );
+      close();
+    }
+
+    return CustomAlertDialog(
+      title: Text(translate('Original image quality')),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('QP  $qp'),
+          Text(translate('Lower QP gives higher image quality')),
+          Slider(
+            value: qp.toDouble(),
+            min: 1,
+            max: 51,
+            divisions: 50,
+            label: '$qp',
+            onChanged: (v) => setState(() => qp = v.round()),
+          ),
+        ],
+      ),
+      actions: [
+        dialogButton('Cancel', onPressed: close, isOutline: true),
+        dialogButton('OK', onPressed: submit),
+      ],
+      onSubmit: submit,
+      onCancel: close,
+    );
+  });
+}
+
 customImageQualityDialog(SessionID sessionId, String id, FFI ffi) async {
   double initQuality = kDefaultQuality;
   double initFps = kDefaultFps;

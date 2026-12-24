@@ -3876,7 +3876,7 @@ checksum = "9a3a5bfb195931eeb336b2a7b4d761daec841b97f947d34394601737a7bba5e4"
 [[package]]
 name = "hwcodec"
 version = "0.8.0"
-source = "git+https://github.com/21pages/hwcodec?rev=d40f4325e6b17e965212ce3b6a8437ce100dd0cf#d40f4325e6b17e965212ce3b6a8437ce100dd0cf"
+source = "git+https://github.com/21pages/hwcodec?rev=87a857f51c7078da0b7afadcef86e8abc22a2616#87a857f51c7078da0b7afadcef86e8abc22a2616"
 dependencies = [
  "bindgen 0.59.2",
  "cc",

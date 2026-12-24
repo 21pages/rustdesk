@@ -73,7 +73,7 @@ zbus = { version = "3.15", optional = true }
 
 [dependencies.hwcodec]
 git = "https://github.com/21pages/hwcodec"
-rev = "d40f4325e6b17e965212ce3b6a8437ce100dd0cf"
+rev = "87a857f51c7078da0b7afadcef86e8abc22a2616"
 optional = true
 
 [target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]

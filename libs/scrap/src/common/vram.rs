@@ -52,13 +52,11 @@ pub struct VRamEncoder {
     pub format: DataFormat,
     ctx: EncodeContext,
     bitrate: u32,
+    cqp: bool,
 }
 
-impl EncoderApi for VRamEncoder {
-    fn new(cfg: EncoderCfg, _i444: bool) -> ResultType<Self>
-    where
-        Self: Sized,
-    {
+impl VRamEncoder {
+    pub(super) fn new_with_qp(cfg: EncoderCfg, _i444: bool, qp: Option<i32>) -> ResultType<Self> {
         match cfg {
             EncoderCfg::VRAM(config) => {
                 let bitrate = Self::bitrate(
@@ -79,18 +77,28 @@ impl EncoderApi for VRamEncoder {
                         gop,
                     },
                 };
-                match Encoder::new(ctx.clone()) {
+                match Encoder::new_with_qp(ctx.clone(), qp) {
                     Ok(encoder) => Ok(VRamEncoder {
                         encoder,
                         ctx,
                         format: config.feature.data_format,
                         bitrate,
+                        cqp: qp.is_some(),
                     }),
                     Err(_) => Err(anyhow!(format!("Failed to create encoder"))),
                 }
             }
             _ => Err(anyhow!("encoder type mismatch")),
         }
+    }
+}
+
+impl EncoderApi for VRamEncoder {
+    fn new(cfg: EncoderCfg, _i444: bool) -> ResultType<Self>
+    where
+        Self: Sized,
+    {
+        Self::new_with_qp(cfg, _i444, None)
     }
 
     fn encode_to_message(
@@ -180,6 +188,14 @@ impl EncoderApi for VRamEncoder {
 
     fn bitrate(&self) -> u32 {
         self.bitrate
+    }
+
+    fn set_qp(&mut self, qp: u8) -> ResultType<bool> {
+        Ok(self.encoder.try_set_qp(qp))
+    }
+
+    fn is_cqp(&self) -> bool {
+        self.cqp
     }
 
     fn support_changing_quality(&self) -> bool {

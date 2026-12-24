@@ -67,14 +67,24 @@ pub struct HwRamEncoder {
     config: HwRamEncoderConfig,
 }
 
-impl EncoderApi for HwRamEncoder {
-    fn new(cfg: EncoderCfg, _i444: bool) -> ResultType<Self>
-    where
-        Self: Sized,
-    {
+impl HwRamEncoder {
+    pub(super) fn new_with_qp(cfg: EncoderCfg, _i444: bool, qp: Option<i32>) -> ResultType<Self> {
         match cfg {
             EncoderCfg::HWRAM(config) => {
-                let rc = Self::rate_control(&config);
+                #[cfg(target_os = "android")]
+                if qp.is_some() && config.name.contains("mediacodec") {
+                    let supported = crate::android::ffi::get_codec_info().is_some_and(|info| {
+                        info.codecs.iter().any(|c| {
+                            c.is_encoder
+                                && Some(c.name.as_str()) == config.mc_name.as_deref()
+                                && c.qp_bounds == Some(true)
+                        })
+                    });
+                    if !supported {
+                        bail!("MediaCodec does not support QP bounds");
+                    }
+                }
+                let rc = qp.map_or_else(|| Self::rate_control(&config), |_| RC_CQP);
                 let mut bitrate =
                     Self::bitrate(&config.name, config.width, config.height, config.quality);
                 bitrate = Self::check_bitrate_range(&config, bitrate);
@@ -91,7 +101,9 @@ impl EncoderApi for HwRamEncoder {
                     gop,
                     quality: DEFAULT_HW_QUALITY,
                     rc,
-                    q: if config.name.contains("vaapi") && rc == RC_CQ {
+                    q: if let Some(qp) = qp {
+                        qp
+                    } else if config.name.contains("vaapi") && rc == RC_CQ {
                         Self::vaapi_qp(config.quality)
                     } else {
                         -1
@@ -120,6 +132,15 @@ impl EncoderApi for HwRamEncoder {
             }
             _ => Err(anyhow!("encoder type mismatch")),
         }
+    }
+}
+
+impl EncoderApi for HwRamEncoder {
+    fn new(cfg: EncoderCfg, _i444: bool) -> ResultType<Self>
+    where
+        Self: Sized,
+    {
+        Self::new_with_qp(cfg, _i444, None)
     }
 
     fn encode_to_message(&mut self, input: EncodeInput, ms: i64) -> ResultType<VideoFrame> {
@@ -204,8 +225,12 @@ impl EncoderApi for HwRamEncoder {
         self.bitrate
     }
 
+    fn set_qp(&mut self, qp: u8) -> ResultType<bool> {
+        Ok(self.encoder.try_set_qp(qp))
+    }
+
     fn is_cqp(&self) -> bool {
-        self.encoder.ctx.rc == RC_CQ
+        matches!(self.encoder.ctx.rc, RC_CQ | RC_CQP)
     }
 
     fn support_changing_quality(&self) -> bool {

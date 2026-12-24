@@ -196,6 +196,7 @@ class Header: Reactor.Component {
                 <li #shrink type="view-style"><span>{svg_checkmark}</span>{translate('Shrink')}</li> 
                 <li #stretch type="view-style"><span>{svg_checkmark}</span>{translate('Stretch')}</li> 
                 <div .separator />
+                {pi.platform_additions?.original_quality ? <li #original-quality type="image-quality"><span>{svg_checkmark}</span>{translate('Original image quality')}</li> : ""}
                 <li #best type="image-quality"><span>{svg_checkmark}</span>{translate('Good image quality')}</li> 
                 <li #balanced type="image-quality"><span>{svg_checkmark}</span>{translate('Balanced')}</li> 
                 <li #low type="image-quality"><span>{svg_checkmark}</span>{translate('Optimize reaction time')}</li> 
@@ -407,7 +408,18 @@ class Header: Reactor.Component {
     }
 
     event click $(menu#display-options li) (_, me) {
-        if (me.id == "custom") {
+        if (me.id == "original-quality") {
+            handler.save_image_quality(me.id);
+            toggleMenuState();
+            var qp = handler.get_option("original-quality-qp").toInteger();
+            if (!(qp >= 1 && qp <= 51)) qp = 16;
+            msgbox("custom-image-quality", "Original image quality", "<div .form>QP <input type='hslider' name='qp' min='1' max='51' value='" + qp + "' buddy='qp-value'/><b #qp-value>" + qp + "</b></div>", "", function(res=null) {
+                if (res?.qp >= 1 && res.qp <= 51) {
+                    handler.set_option("original-quality-qp", res.qp.toString());
+                    handler.save_image_quality("original-quality");
+                }
+            });
+        } else if (me.id == "custom") {
             handle_custom_image_quality();
         } else if (me.id == "privacy-mode") {
             togglePrivacyMode(me.id);
@@ -474,6 +486,7 @@ function toggleMenuState() {
     var values = [];
     var q = handler.get_image_quality();
     if (!q) q = "balanced";
+    if (q == "original-quality" && !pi.platform_additions?.original_quality) q = "best";
     values.push(q);
     var s = handler.get_view_style();
     if (!s) s = "original";

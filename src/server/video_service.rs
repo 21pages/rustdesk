@@ -652,6 +652,7 @@ fn run(vs: VideoService) -> ResultType<()> {
     let mut video_qos = VIDEO_QOS.lock().unwrap();
     let mut spf = video_qos.spf();
     let mut quality = video_qos.ratio();
+    let mut original_qp = video_qos.latest_quality().original_qp();
     let record_incoming = config::option2bool(
         "allow-auto-record-incoming",
         &Config::get_option("allow-auto-record-incoming"),
@@ -662,6 +663,7 @@ fn run(vs: VideoService) -> ResultType<()> {
         &c,
         sp.name(),
         quality,
+        original_qp,
         client_record,
         record_incoming,
         last_portable_service_running,
@@ -682,6 +684,7 @@ fn run(vs: VideoService) -> ResultType<()> {
                 &c,
                 sp.name(),
                 quality,
+                original_qp,
                 client_record,
                 record_incoming,
                 last_portable_service_running,
@@ -703,11 +706,18 @@ fn run(vs: VideoService) -> ResultType<()> {
     if vs.source.is_monitor() {
         announce_privacy_mode_display(&sp, display_idx, &c)?;
     }
-    VIDEO_QOS.lock().unwrap().store_bitrate(encoder.bitrate());
     VIDEO_QOS
         .lock()
         .unwrap()
-        .set_support_changing_quality(&sp.name(), encoder.support_changing_quality());
+        .store_bitrate(if original_qp.is_some() {
+            0
+        } else {
+            encoder.bitrate()
+        });
+    VIDEO_QOS.lock().unwrap().set_support_changing_quality(
+        &sp.name(),
+        original_qp.is_none() && encoder.support_changing_quality(),
+    );
     log::info!("initial quality: {quality:?}");
 
     if sp.is_option_true(OPTION_REFRESH) {
@@ -755,6 +765,7 @@ fn run(vs: VideoService) -> ResultType<()> {
         check_qos(
             &mut encoder,
             &mut quality,
+            &mut original_qp,
             &mut spf,
             client_record,
             &mut send_counter,
@@ -1072,6 +1083,7 @@ fn setup_encoder(
     c: &CapturerInfo,
     name: String,
     quality: f32,
+    original_qp: Option<u8>,
     client_record: bool,
     record_incoming: bool,
     last_portable_service_running: bool,
@@ -1084,7 +1096,7 @@ fn setup_encoder(
     bool,
     Arc<Mutex<Option<Recorder>>>,
 )> {
-    let encoder_cfg = get_encoder_config(
+    let mut encoder_cfg = get_encoder_config(
         &c,
         name.to_string(),
         quality,
@@ -1093,10 +1105,35 @@ fn setup_encoder(
         source,
     );
     Encoder::set_fallback(&encoder_cfg);
-    let codec_format = Encoder::negotiated_codec();
+    let mut codec_format = Encoder::negotiated_codec();
     let recorder = get_recorder(record_incoming, display_idx, source == VideoSource::Camera);
-    let use_i444 = Encoder::use_i444(&encoder_cfg);
-    let encoder = Encoder::new(encoder_cfg.clone(), use_i444)?;
+    let mut use_i444 = Encoder::use_i444(&encoder_cfg);
+    let encoder = if let Some(qp) = original_qp {
+        match Encoder::original_quality(encoder_cfg.clone(), use_i444, qp) {
+            Ok(encoder) => encoder,
+            Err(err) => {
+                // A driver may support the codec but reject fixed quantization.
+                hbb_common::throttled_log!(
+                    Duration::from_secs(30),
+                    warn,
+                    "Original quality unavailable for {encoder_cfg:?}: {err}, using VP9"
+                );
+                encoder_cfg = EncoderCfg::VPX(VpxEncoderConfig {
+                    width: c.width as _,
+                    height: c.height as _,
+                    quality,
+                    codec: VpxVideoCodecId::VP9,
+                    keyframe_interval: (client_record || record_incoming).then_some(240),
+                });
+                Encoder::set_fallback(&encoder_cfg);
+                codec_format = CodecFormat::VP9;
+                use_i444 = Encoder::use_i444(&encoder_cfg);
+                Encoder::original_quality(encoder_cfg.clone(), use_i444, qp)?
+            }
+        }
+    } else {
+        Encoder::new(encoder_cfg.clone(), use_i444)?
+    };
     Ok((encoder, encoder_cfg, codec_format, use_i444, recorder))
 }
 
@@ -1501,6 +1538,7 @@ pub fn make_display_changed_msg(
 fn check_qos(
     encoder: &mut Encoder,
     ratio: &mut f32,
+    original_qp: &mut Option<u8>,
     spf: &mut Duration,
     client_record: bool,
     send_counter: &mut usize,
@@ -1509,7 +1547,29 @@ fn check_qos(
 ) -> ResultType<()> {
     let mut video_qos = VIDEO_QOS.lock().unwrap();
     *spf = video_qos.spf();
-    if *ratio != video_qos.ratio() {
+    let requested = video_qos.latest_quality().original_qp();
+    if *original_qp != requested {
+        drop(video_qos);
+        if let (Some(_), Some(qp)) = (*original_qp, requested) {
+            match encoder.set_qp(qp) {
+                Ok(true) => {
+                    *original_qp = Some(qp);
+                    return Ok(());
+                }
+                Ok(false) => {}
+                Err(err) => hbb_common::throttled_log!(
+                    Duration::from_secs(30),
+                    warn,
+                    "Reopening encoder to apply QP {qp}: {err}"
+                ),
+            }
+        } else if requested.is_none() {
+            // The preferred hardware codec may only have been unavailable in CQP mode.
+            Encoder::update(scrap::codec::EncodingUpdate::Check);
+        }
+        bail!("SWITCH");
+    }
+    if original_qp.is_none() && *ratio != video_qos.ratio() {
         *ratio = video_qos.ratio();
         if encoder.support_changing_quality() {
             allow_err!(encoder.set_quality(*ratio));
