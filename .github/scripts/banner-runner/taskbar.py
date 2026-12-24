@@ -13,7 +13,8 @@ from PIL import Image, ImageChops
 
 system = platform.system()
 backend = os.environ.get("TASKBAR")
-nested = backend == "xwayland"
+nested = backend.startswith("xwayland")
+file_session = backend == "xwayland"
 
 
 def capture(folder):
@@ -23,9 +24,9 @@ def capture(folder):
     seen = {}
     with mss.mss() as screen:
         monitor = screen.monitors[1]
-        height = {"windows": 40, "macos": 88, "x11": 30, "xwayland": 44}[backend]
+        height = 44 if nested else {"windows": 40, "macos": 88, "x11": 30}[backend]
         bounds = dict(monitor, top=monitor["height"] - height, height=height)
-        cutoff = {"windows": 215, "macos": 0, "x11": 215, "xwayland": 260}[backend]
+        cutoff = 260 if nested else {"windows": 215, "macos": 0, "x11": 215}[backend]
         end = time.monotonic() + 120
         while time.monotonic() < end and not (folder / "stop").exists():
             stamp = time.monotonic()
@@ -128,7 +129,7 @@ def exercise(start, connect, output):
         mark("baseline")
         time.sleep(1)
         mark("startup")
-        peer = connect(file_transfer=nested)
+        peer = connect(file_transfer=file_session)
         get_window(wide)
         time.sleep(2)
         mark("pending")
@@ -146,8 +147,14 @@ def exercise(start, connect, output):
         get_window(wide)
         mark("connected")
         snapshot("connected", wide)
-        peer.chat()
+        if file_session:
+            fixture = Path("/tmp/banner-panel-test.txt")
+            fixture.write_bytes(b"Panel test\n")
+            report["fixture_received"] = peer.request_fixture(fixture)
+        else:
+            peer.chat()
         time.sleep(1.8)
+        report["frames_received"] = peer.frames
         if peer.closed.is_set():
             raise RuntimeError("Lost the session before disconnect")
         mark("disconnect")
@@ -170,15 +177,26 @@ def exercise(start, connect, output):
         if system == "Windows":
             subprocess.Popen(["notepad.exe"])
         elif system == "Darwin":
-            subprocess.run(["open", "-na", "Calculator"], check=True)
-            time.sleep(6)
-            from AppKit import NSWorkspace
-            print("Control running", any(app.bundleIdentifier() == "com.apple.calculator"
-                                         for app in NSWorkspace.sharedWorkspace().runningApplications()))
+            control = subprocess.Popen([sys.executable, "-c", """
+from AppKit import NSApplication, NSWindow, NSApplicationActivationPolicyRegular
+app = NSApplication.sharedApplication()
+app.setActivationPolicy_(NSApplicationActivationPolicyRegular)
+win = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(((100,300),(250,140)),1,2,False)
+win.setTitle_("Panel control")
+win.makeKeyAndOrderFront_(None)
+app.activateIgnoringOtherApps_(True)
+print("Control activation policy", app.activationPolicy(), flush=True)
+app.run()
+"""])
+            time.sleep(5)
+            desktop.taskbar_screenshot(output / "control-snapshot.png")
         else:
             subprocess.Popen(["xmessage", "-geometry", "200x100+40+40", "Panel control"])
         time.sleep(3)
         (folder / "stop").touch()
+        if system == "Darwin":
+            control.kill()
+            control.wait()
         if monitor.wait(15) != 0:
             raise RuntimeError("Panel capture stopped unexpectedly")
         frames = json.loads((folder / "frames.json").read_text())

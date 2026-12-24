@@ -15,6 +15,7 @@ class Peer:
         self.accepted = threading.Event()
         self.closed = threading.Event()
         self.frames = 0
+        self.fixture_received = threading.Event()
         self.errors = []
         self.lock = threading.Lock()
         challenge = self.receive()
@@ -82,11 +83,23 @@ class Peer:
                 elif kind == "video_frame":
                     self.frames += 1
                     self.send(pb.Message(misc=pb.Misc(video_received=True)))
+                elif kind == "file_response":
+                    reply = message.file_response
+                    if reply.HasField("digest") and reply.digest.id == 27:
+                        confirm = pb.FileTransferSendConfirmRequest(id=27, file_num=0, offset_blk=0)
+                        self.send(pb.Message(file_action=pb.FileAction(send_confirm=confirm)))
+                    elif reply.HasField("block") and reply.block.id == 27 and reply.block.data == b"Panel test\n":
+                        self.fixture_received.set()
         except (OSError, EOFError):
             self.closed.set()
 
     def chat(self):
         self.send(pb.Message(misc=pb.Misc(chat_message=pb.ChatMessage(text="CI banner chat"))))
+
+    def request_fixture(self, path):
+        request = pb.FileTransferSendRequest(id=27, path=str(path))
+        self.send(pb.Message(file_action=pb.FileAction(send=request)))
+        return self.fixture_received.wait(5)
 
     def close(self):
         try:

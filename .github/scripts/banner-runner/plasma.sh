@@ -12,7 +12,7 @@ if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
         grep -E 'Unknown option|could not start|Could not start|Failed to start|cannot connect' "$RUNNER_TEMP/kwin.log" | head -n 10 || true
         exit 1
     }
-    test -s evidence/completed
+    test -f evidence/completed
     rm evidence/completed
     exit
 fi
@@ -41,5 +41,9 @@ elif [[ "$XAUTHORITY" != "$BANNER_HOST_AUTH" ]]; then
     xauth -f "$BANNER_HOST_AUTH" nlist "$BANNER_HOST_DISPLAY" | xauth nmerge -
 fi
 xdpyinfo >/dev/null
+if [ "$TASKBAR" = xwayland-remote ]; then
+    # Select X11 capture on the virtual desktop. GTK chooses its own backend.
+    export RUSTDESK_FORCED_DISPLAY_SERVER=x11
+fi
 "$BANNER_PYTHON" .github/scripts/banner-runner/check.py --app app/usr/share/rustdesk/rustdesk --output evidence
 touch evidence/completed

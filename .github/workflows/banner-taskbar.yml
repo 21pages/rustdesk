@@ -25,3 +25,8 @@ jobs:
     with:
       platform: linux
       taskbar: xwayland
+  xwayland-remote:
+    uses: ./.github/workflows/banner-runner-test.yml
+    with:
+      platform: linux
+      taskbar: xwayland-remote
