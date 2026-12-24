@@ -81,7 +81,7 @@ jobs:
 
   native:
     needs: wait-for-builds
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -121,8 +121,9 @@ jobs:
       - name: Prepare a Linux desktop with a window manager and taskbar
         if: runner.os == 'Linux'
         run: |
+          sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources
           sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y xvfb xauth openbox xcompmgr tint2 xdotool wmctrl dbus-x11 x11-utils x11-xserver-utils python3-tk scrot libgtk-3-0t64 libxdo3 libxcb-randr0 libxcb-shape0 libxcb-xfixes0 libasound2t64 libpulse0 libayatana-appindicator3-1 libgstreamer-plugins-base1.0-0
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends xvfb xauth openbox xcompmgr tint2 xdotool wmctrl dbus-x11 x11-utils x11-xserver-utils python3-tk scrot libgtk-3-0t64 libxdo3 libxcb-randr0 libxcb-shape0 libxcb-xfixes0 libasound2t64 libpulse0 libayatana-appindicator3-1 libgstreamer-plugins-base1.0-0
           dpkg-deb -x artifact/*.deb app
           ldd app/usr/share/rustdesk/rustdesk
           ldd app/usr/share/rustdesk/lib/librustdesk.so
@@ -150,7 +151,17 @@ jobs:
       - name: Exercise Linux native windows with real connections
         if: runner.os == 'Linux'
         run: |
-          dbus-run-session -- bash -euo pipefail -c '
+          sudo systemd-run --wait --pipe --collect --unit=banner-desktop \
+            --uid="$(id -un)" --working-directory="$PWD" \
+            -p PAMName=login -p TTYPath=/dev/tty1 \
+            --setenv=XDG_SESSION_TYPE=x11 --setenv=XDG_SESSION_CLASS=user \
+            --setenv=XDG_SEAT=seat0 --setenv=XDG_VTNR=1 --setenv=GDK_BACKEND=x11 \
+            --setenv=DISPLAY --setenv=XAUTHORITY --setenv=PATH --setenv=RUNNER_TEMP \
+            --setenv=BUILD_SHA --setenv=GITHUB_SHA --setenv=ImageOS --setenv=ImageVersion \
+            --setenv=GITHUB_ACTIONS --setenv=GITHUB_STEP_SUMMARY \
+            dbus-run-session -- bash -euo pipefail -c '
+            test "$(loginctl show-session "$XDG_SESSION_ID" -p Seat --value)" = seat0
+            test "$(loginctl show-session "$XDG_SESSION_ID" -p Active --value)" = yes
             for attempt in $(seq 1 50); do
               if xdpyinfo >/dev/null 2>&1; then break; fi
               sleep 0.1
