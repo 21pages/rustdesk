@@ -156,9 +156,12 @@ jobs:
             -p PAMName=login -p TTYPath=/dev/tty1 \
             --setenv=XDG_SESSION_TYPE=x11 --setenv=XDG_SESSION_CLASS=user \
             --setenv=XDG_SEAT=seat0 --setenv=XDG_VTNR=1 --setenv=GDK_BACKEND=x11 \
-            --setenv=DISPLAY --setenv=XAUTHORITY --setenv=PATH --setenv=RUNNER_TEMP \
-            --setenv=BUILD_SHA --setenv=GITHUB_SHA --setenv=ImageOS --setenv=ImageVersion \
-            --setenv=GITHUB_ACTIONS --setenv=GITHUB_STEP_SUMMARY \
+            --setenv="DISPLAY=$DISPLAY" --setenv="XAUTHORITY=$XAUTHORITY" \
+            --setenv="PATH=$PATH" --setenv="LD_LIBRARY_PATH=$LD_LIBRARY_PATH" \
+            --setenv="RUNNER_TEMP=$RUNNER_TEMP" --setenv="BUILD_SHA=$BUILD_SHA" \
+            --setenv="GITHUB_SHA=$GITHUB_SHA" --setenv="ImageOS=$ImageOS" \
+            --setenv="ImageVersion=$ImageVersion" --setenv=GITHUB_ACTIONS=true \
+            --setenv="GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" \
             dbus-run-session -- bash -euo pipefail -c '
             test "$(loginctl show-session "$XDG_SESSION_ID" -p Seat --value)" = seat0
             test "$(loginctl show-session "$XDG_SESSION_ID" -p Active --value)" = yes
