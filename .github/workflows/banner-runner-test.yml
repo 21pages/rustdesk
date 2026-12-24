@@ -145,6 +145,7 @@ jobs:
             openbox > "$RUNNER_TEMP/openbox.log" 2>&1 &
             tint2 > "$RUNNER_TEMP/tint2.log" 2>&1 &
             sleep 2
+            xsetroot -solid "#527887"
             python .github/scripts/banner-runner/check.py --app app/usr/share/rustdesk/rustdesk --output evidence
           '
 

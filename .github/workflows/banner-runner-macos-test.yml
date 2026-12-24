@@ -1,4 +1,5 @@
 name: Accept window banner - macOS native checks
+# Includes native focus and folding-latency measurements.
 
 on:
   push:

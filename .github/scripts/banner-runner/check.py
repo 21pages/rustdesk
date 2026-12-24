@@ -153,12 +153,15 @@ def banner_pending():
     dock = desktop.wait_window(folded)
     desktop.toggle(dock)
     window = desktop.wait_window(expanded)
+    clicked_at = time.monotonic()
     desktop.click(window, 110, window.height / window.scale - 26)
+    dock = desktop.wait_window(folded, timeout=5)
+    fold_latency = time.monotonic() - clicked_at
     if not peer.accepted.wait(15):
         shot("accept-not-completed", desktop.wait_window())
         raise AssertionError("Native Accept click did not produce a successful protocol login")
-    dock = desktop.wait_window(folded, timeout=5)
-    record("B08-manual", "pass", "Native Accept click completed protocol login and folded the CM")
+    check("B08-manual", fold_latency < 2,
+          f"Native Accept completed protocol login; fold latency={fold_latency:.3f}s")
     desktop.toggle(dock)
     window = desktop.wait_window(expanded)
     shot("banner-connected", window)
@@ -191,10 +194,14 @@ def banner_pending():
 def banner_password():
     start(True, "password")
     peer = connect(auth=True)
+    first = desktop.wait_window()
+    first_seen_at = time.monotonic()
+    window = desktop.wait_window(folded, timeout=10)
+    fold_delay = time.monotonic() - first_seen_at
     if not peer.accepted.wait(15):
         raise AssertionError("Permanent-password login failed")
-    window = desktop.wait_window(folded, timeout=10)
-    check("B08-password", folded(window), "Authenticated connection automatically folded within ten seconds")
+    check("B08-password", expanded(first) and 1 <= fold_delay <= 7,
+          f"Password login succeeded; first bounds={first.rect}; automatic fold delay={fold_delay:.3f}s")
     desktop.toggle(window)
     window = desktop.wait_window(expanded)
     shot("banner-password", window)
