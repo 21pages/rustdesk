@@ -112,7 +112,14 @@ def windows():
                 continue
             bounds = item["kCGWindowBounds"]
             result.append(Window(item["kCGWindowNumber"], *[bounds[k] for k in ("X", "Y", "Width", "Height")]))
-    return [w for w in result if w.width > 10 and w.height > 10]
+    result = [w for w in result if w.width > 10 and w.height > 10]
+    if SYSTEM == "Linux" and result:
+        # GTK can map a fully transparent startup surface without the X11 opacity property.
+        # The disposable desktop has a fixed #527887 background, so inspect actual pixels.
+        frame = ImageGrab.grab().convert("RGB")
+        result = [w for w in result if frame.crop((w.x, w.y, w.right, w.bottom)).getextrema()
+                  != ((82, 82), (120, 120), (135, 135))]
+    return result
 
 
 def wait_window(predicate=lambda w: True, timeout=15):
@@ -179,7 +186,9 @@ def focus_other_application():
         subprocess.run(["open", "-a", "TextEdit"], check=True)
     time.sleep(2)
     if SYSTEM == "Linux":
-        return int(run("xdotool", "getactivewindow", "getwindowpid")) not in cm_pids()
+        active = int(run("xdotool", "getactivewindow"))
+        return (active not in {w.handle for w in windows()}
+                and "xmessage" in run("xprop", "-id", str(active), "WM_CLASS").lower())
     if SYSTEM == "Windows":
         user32.GetForegroundWindow.restype = wintypes.HWND
         pid = wintypes.DWORD()

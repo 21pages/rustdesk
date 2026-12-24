@@ -118,6 +118,7 @@ def banner_pending():
     start(True)
     peer = connect()
     first = desktop.wait_window()
+    shot("banner-first-visible", first)
     time.sleep(0.6)
     window = desktop.wait_window(expanded)
     area = desktop.workarea()
@@ -125,10 +126,10 @@ def banner_pending():
     check("B01-placement", anchored and expanded(first),
           f"first observed={first.rect}; settled={window.rect}; workarea={area}")
     check("B02-expanded-style", desktop.taskbar_hidden(window), "Native taskbar exclusion flag while expanded; not a taskbar UI assertion")
-    shot("banner-pending", window)
-    desktop.taskbar_screenshot(output / "taskbar-expanded.png")
     time.sleep(4)
     check("B07-pending", any(expanded(w) for w in desktop.windows()), "Pending approval remains visible after four seconds")
+    shot("banner-pending", window)
+    desktop.taskbar_screenshot(output / "taskbar-expanded.png")
     baseline = window.rect
     cycles = []
     for cycle in range(30):
