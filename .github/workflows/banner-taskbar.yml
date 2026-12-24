@@ -1,0 +1,20 @@
+name: CM taskbar at startup and disconnect
+
+on:
+  push:
+    branches: [ci-banner-taskbar]
+    paths:
+      - .github/workflows/banner-taskbar.yml
+      - .github/scripts/banner-runner/taskbar.py
+      - .github/scripts/banner-runner/plasma.sh
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  xwayland:
+    uses: ./.github/workflows/banner-runner-test.yml
+    with:
+      platform: linux
+      taskbar: xwayland
