@@ -106,7 +106,7 @@ def windows():
     else:
         import Quartz
         for item in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0):
-            if item.get("kCGWindowOwnerPID") not in pids or item.get("kCGWindowLayer") != 0:
+            if item.get("kCGWindowOwnerPID") not in pids:
                 continue
             if item.get("kCGWindowAlpha", 1) == 0:
                 continue

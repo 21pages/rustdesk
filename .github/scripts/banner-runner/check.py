@@ -258,6 +258,15 @@ try:
             scenario()
         except Exception as error:
             record(name, "blocked", str(error))
+            if platform.system() == "Darwin":
+                import Quartz
+                cm = desktop.cm_pids()
+                native = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, 0)
+                print("CM diagnostics:", {"processes": len(cm), "windows": [
+                    {key: w.get(key) for key in ("kCGWindowLayer", "kCGWindowAlpha", "kCGWindowBounds", "kCGWindowIsOnscreen")}
+                    for w in native if w.get("kCGWindowOwnerPID") in cm]}, flush=True)
+                print("Native input authorized:", bool(Quartz.CGPreflightPostEventAccess()), flush=True)
+                print("Screen capture authorized:", bool(Quartz.CGPreflightScreenCaptureAccess()), flush=True)
             try:
                 visible = desktop.windows()
                 if visible:
