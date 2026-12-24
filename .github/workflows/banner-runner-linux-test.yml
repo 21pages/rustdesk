@@ -1,4 +1,5 @@
 name: Accept window banner - Linux native checks
+# The test desktop includes a compositor and X11 utilities.
 
 on:
   push:

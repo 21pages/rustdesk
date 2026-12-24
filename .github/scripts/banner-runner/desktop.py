@@ -74,6 +74,9 @@ def windows():
             state = run("xprop", "-id", str(handle), "_NET_WM_STATE")
             if "_NET_WM_STATE_HIDDEN" in state:
                 continue
+            opacity = run("xprop", "-id", str(handle), "_NET_WM_WINDOW_OPACITY")
+            if "=" in opacity and int(opacity.split("=", 1)[1].strip(), 0) == 0:
+                continue
             geometry = run("xdotool", "getwindowgeometry", "--shell", str(handle))
             values = dict(line.split("=", 1) for line in geometry.splitlines())
             result.append(Window(handle, *[int(values[k]) for k in ("X", "Y", "WIDTH", "HEIGHT")]))
@@ -85,6 +88,13 @@ def windows():
             pid = wintypes.DWORD()
             user32.GetWindowThreadProcessId(handle, ctypes.byref(pid))
             if pid.value in pids and user32.IsWindowVisible(handle) and not user32.IsIconic(handle):
+                color, alpha, flags = wintypes.DWORD(), wintypes.BYTE(255), wintypes.DWORD()
+                user32.GetLayeredWindowAttributes.argtypes = [
+                    wintypes.HWND, ctypes.POINTER(wintypes.DWORD),
+                    ctypes.POINTER(wintypes.BYTE), ctypes.POINTER(wintypes.DWORD)]
+                if user32.GetLayeredWindowAttributes(handle, ctypes.byref(color), ctypes.byref(alpha), ctypes.byref(flags)):
+                    if flags.value & 2 and alpha.value == 0:
+                        return True
                 bounds = wintypes.RECT()
                 user32.GetWindowRect(handle, ctypes.byref(bounds))
                 result.append(Window(handle, bounds.left, bounds.top,
@@ -97,6 +107,8 @@ def windows():
         import Quartz
         for item in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0):
             if item.get("kCGWindowOwnerPID") not in pids or item.get("kCGWindowLayer") != 0:
+                continue
+            if item.get("kCGWindowAlpha", 1) == 0:
                 continue
             bounds = item["kCGWindowBounds"]
             result.append(Window(item["kCGWindowNumber"], *[bounds[k] for k in ("X", "Y", "Width", "Height")]))
