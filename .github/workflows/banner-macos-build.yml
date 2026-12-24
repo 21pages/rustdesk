@@ -1,0 +1,17 @@
+name: Accept window banner - macOS Intel build
+
+on:
+  push:
+    branches: [ci-accept-window-banner]
+    paths: [.github/workflows/banner-macos-build.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  macos-build:
+    uses: ./.github/workflows/flutter-build.yml
+    with:
+      desktop-banner-test: true
+      desktop-banner-mac-intel: true
+      upload-artifact: false

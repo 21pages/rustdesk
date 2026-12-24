@@ -4,8 +4,9 @@ on:
   push:
     branches: [ci-accept-window-banner]
     paths:
-      - .github/workflows/banner-runner-build.yml
-      - .github/workflows/flutter-build.yml
+      - flutter/**
+      - src/**
+      - libs/**
 
 permissions:
   contents: write

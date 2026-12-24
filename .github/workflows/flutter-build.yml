@@ -6,6 +6,9 @@ on:
       desktop-banner-test:
         type: boolean
         default: false
+      desktop-banner-mac-intel:
+        type: boolean
+        default: false
       upload-artifact:
         type: boolean
         default: true
@@ -164,6 +167,7 @@ jobs:
       use-cache: ${{ !inputs.upload-artifact }}
 
   build-RustDeskTempTopMostWindow:
+    if: ${{ !inputs.desktop-banner-mac-intel }}
     needs: [validate-update-metadata-keys]
     uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml
     strategy:
@@ -186,6 +190,7 @@ jobs:
       target_version: Windows10
 
   build-for-windows-flutter:
+    if: ${{ !inputs.desktop-banner-mac-intel }}
     name: ${{ matrix.job.target }}
     needs: [build-RustDeskTempTopMostWindow, generate-bridge]
     runs-on: ${{ matrix.job.os }}
@@ -1057,7 +1062,7 @@ jobs:
       matrix:
         exclude:
           - job:
-              arch: ${{ inputs.desktop-banner-test && 'x86_64' || 'none' }}
+              arch: ${{ inputs.desktop-banner-test && (inputs.desktop-banner-mac-intel && 'aarch64' || 'x86_64') || 'none' }}
         job:
           - {
               target: x86_64-apple-darwin,
@@ -1279,7 +1284,7 @@ jobs:
         if: ${{ inputs.desktop-banner-test }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: banner-macos-arm64
+          name: ${{ inputs.desktop-banner-mac-intel && 'banner-macos-x64' || 'banner-macos-arm64' }}
           path: banner-macos.tar.gz
           if-no-files-found: error
           retention-days: 7
@@ -2112,6 +2117,7 @@ jobs:
             signed-apk/rustdesk-${{ env.VERSION }}-universal${{ env.suffix }}.apk
 
   build-rustdesk-linux:
+    if: ${{ !inputs.desktop-banner-mac-intel }}
     needs: [generate-bridge]
     name: build rustdesk linux ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.on }}
