@@ -172,7 +172,7 @@ def toggle(window):
 
 def drag(window, dx, dy):
     mouse.moveTo(window.x + 250 * window.scale, window.y + 16 * window.scale)
-    mouse.dragRel(dx, dy, duration=0.6)
+    mouse.dragRel(dx, dy, duration=0.6, button="left")
     time.sleep(0.5)
 
 
