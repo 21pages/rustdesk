@@ -170,7 +170,11 @@ def exercise(start, connect, output):
         if system == "Windows":
             subprocess.Popen(["notepad.exe"])
         elif system == "Darwin":
-            subprocess.Popen(["open", "-a", "TextEdit"])
+            subprocess.run(["open", "-na", "Calculator"], check=True)
+            time.sleep(6)
+            from AppKit import NSWorkspace
+            print("Control running", any(app.bundleIdentifier() == "com.apple.calculator"
+                                         for app in NSWorkspace.sharedWorkspace().runningApplications()))
         else:
             subprocess.Popen(["xmessage", "-geometry", "200x100+40+40", "Panel control"])
         time.sleep(3)
