@@ -220,7 +220,14 @@ def banner_password():
         raise RuntimeError("Could not move native keyboard focus to another application")
     desktop.toggle(window)
     time.sleep(1)
-    check("B04-inactive-click", any(expanded(w) for w in desktop.windows()), "One native icon click after another application had keyboard focus")
+    first_click = check("B04-inactive-click", any(expanded(w) for w in desktop.windows()), "One native icon click after another application had keyboard focus")
+    if not first_click:
+        remaining = desktop.wait_window()
+        shot("inactive-first-click", remaining)
+        desktop.toggle(remaining)
+        time.sleep(1)
+        record("B04-second-click", "observed", {"restored": any(expanded(w) for w in desktop.windows())})
+        shot("inactive-second-click", desktop.wait_window())
 
 
 def ordinary():
@@ -239,7 +246,10 @@ def ordinary():
     if not peer.accepted.wait(15):
         raise AssertionError("Ordinary Accept click did not complete login")
     time.sleep(1)
-    check("B18-minimize", not desktop.windows(), "Ordinary Accept minimizes the native CM instead of folding it")
+    remaining = desktop.windows()
+    check("B18-minimize", not remaining, "Ordinary Accept minimizes the native CM instead of folding it")
+    if remaining:
+        shot("ordinary-after-accept", remaining[0])
 
 
 def hide_ineligible():

@@ -159,6 +159,8 @@ def click(window, x, y):
 def toggle(window):
     folded = window.width / window.scale < 50
     click(window, 18, 20 if folded else window.height / window.scale - 116)
+    # Bounds can update before Flutter finishes the corresponding frame.
+    time.sleep(0.35)
 
 
 def drag(window, dx, dy):
