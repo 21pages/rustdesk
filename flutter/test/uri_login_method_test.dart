@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
-import 'package:flutter_hbb/common.dart' show listenUniLinks, urlLinkToCmdArgs;
+import 'package:flutter_hbb/common.dart'
+    show isDesktop, listenUniLinks, urlLinkToCmdArgs;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -43,6 +44,17 @@ void main() {
       urlLinkToCmdArgs(Uri.parse('rustdesk://123456789?request-approval=true')),
       ['--connect', '123456789', '--request-approval'],
     );
+  });
+
+  test('only desktop forwards password-ab for RDP and port forwarding', () {
+    for (final type in ['rdp', 'port-forward']) {
+      final uri = Uri.parse('rustdesk://$type/123456789?password-ab=Support');
+      expect(urlLinkToCmdArgs(uri), [
+        '--$type',
+        '123456789',
+        if (isDesktop) ...['--password-ab', 'Support'],
+      ]);
+    }
   });
 
   test('omitted and empty passwords retain automatic login', () {
