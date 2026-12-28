@@ -92,7 +92,7 @@ pub struct ConnectionMeta {
     pub controlled_context: Option<ControlledContext>,
     pub is_kcp: bool,
     #[cfg(all(target_os = "linux", feature = "hwcodec"))]
-    pub via_relay: bool,
+    pub via_public_relay: bool,
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -409,6 +409,14 @@ async fn create_relay_connection_(
 ) -> ResultType<()> {
     // The proxy's address family does not constrain the relay target.
     let relay_server = crate::check_port(relay_server, RELAY_PORT);
+    #[cfg(all(target_os = "linux", feature = "hwcodec"))]
+    let meta = ConnectionMeta {
+        // Public rendezvous servers can also return a relay IP instead of a domain.
+        via_public_relay: crate::is_public(&relay_server)
+            || (crate::using_public_server()
+                && Config::get_option(base::config::keys::OPTION_RELAY_SERVER).is_empty()),
+        ..meta
+    };
     let use_ws_proxy = Config::is_proxy() && is_ws_endpoint(&check_ws(&relay_server));
     let mut stream = socket_client::connect_tcp(
         socket_client::ipv4_to_ipv6(relay_server, ipv4 || use_ws_proxy),
@@ -423,11 +431,6 @@ async fn create_relay_connection_(
         ..Default::default()
     });
     stream.send(&msg_out).await?;
-    #[cfg(all(target_os = "linux", feature = "hwcodec"))]
-    let meta = ConnectionMeta {
-        via_relay: true,
-        ..meta
-    };
     create_tcp_connection(server, stream, peer_addr, secure, meta).await?;
     Ok(())
 }

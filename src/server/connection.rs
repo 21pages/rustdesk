@@ -471,7 +471,7 @@ pub struct Connection<'a> {
     file_remove_log_control: FileRemoveLogControl,
     last_supported_encoding: Option<SupportedEncoding>,
     #[cfg(all(target_os = "linux", feature = "hwcodec"))]
-    via_relay: bool,
+    via_public_relay: bool,
     services_subed: bool,
     delayed_read_dir: Option<(String, bool)>,
     #[cfg(target_os = "macos")]
@@ -594,7 +594,7 @@ impl Connection<'_> {
             controlled_context,
             is_kcp,
             #[cfg(all(target_os = "linux", feature = "hwcodec"))]
-            via_relay,
+            via_public_relay,
         } = meta;
         // Android is not supported yet, so we always set control_permissions to None.
         #[cfg(target_os = "android")]
@@ -710,7 +710,7 @@ impl Connection<'_> {
             file_remove_log_control: FileRemoveLogControl::new(id),
             last_supported_encoding: None,
             #[cfg(all(target_os = "linux", feature = "hwcodec"))]
-            via_relay,
+            via_public_relay,
             services_subed: false,
             delayed_read_dir: None,
             #[cfg(target_os = "macos")]
@@ -2065,16 +2065,6 @@ impl Connection<'_> {
             self.tx_from_authed.clone(),
             self.lr.clone(),
         ));
-        #[cfg(all(target_os = "linux", feature = "hwcodec"))]
-        if matches!(
-            auth_conn_type,
-            AuthConnType::Remote | AuthConnType::ViewCamera
-        ) && crate::using_public_server()
-            && ((self.via_relay && Config::get_option(keys::OPTION_RELAY_SERVER).is_empty())
-                || self.stream.webrtc_relayed().await == Some(true))
-        {
-            scrap::hwcodec::HwRamEncoder::set_public_relay(self.inner.id(), true);
-        }
         self.session_last_recv_time = SESSIONS
             .lock()
             .unwrap()
@@ -2262,10 +2252,7 @@ impl Connection<'_> {
         if self.file_transfer.is_some() || self.terminal {
             res.set_peer_info(pi);
         } else if self.view_camera {
-            let supported_encoding = scrap::codec::Encoder::supported_encoding();
-            self.last_supported_encoding = Some(supported_encoding.clone());
-            log::info!("peer info supported_encoding: {:?}", supported_encoding);
-            pi.encoding = Some(supported_encoding).into();
+            self.set_login_encoding(&mut pi);
 
             // On macOS this can block for up to 30s waiting on the camera permission prompt, so
             // keep it off the Tokio worker.
@@ -2303,10 +2290,8 @@ impl Connection<'_> {
             res.set_peer_info(pi);
             self.update_codec_on_login();
         } else {
-            let supported_encoding = scrap::codec::Encoder::supported_encoding();
-            self.last_supported_encoding = Some(supported_encoding.clone());
-            log::info!("peer info supported_encoding: {:?}", supported_encoding);
-            pi.encoding = Some(supported_encoding).into();
+            #[cfg(not(all(target_os = "linux", feature = "hwcodec")))]
+            self.set_login_encoding(&mut pi);
             let select_screen_msg = super::display_service::is_inited_msg();
 
             try_activate_screen();
@@ -2325,6 +2310,9 @@ impl Connection<'_> {
                     res.set_error(format!("{}", err));
                 }
                 Ok((displays, primary_display_idx)) => {
+                    // A pending or rejected screen request must not restrict other viewers.
+                    #[cfg(all(target_os = "linux", feature = "hwcodec"))]
+                    self.set_login_encoding(&mut pi);
                     // For compatibility with old versions, we need to send the displays to the peer.
                     // But the displays may be updated later, before creating the video capturer.
                     #[cfg(target_os = "macos")]
@@ -2932,6 +2920,17 @@ impl Connection<'_> {
             }
         }
         Self::is_permission_enabled_locally(enable_prefix_option)
+    }
+
+    fn set_login_encoding(&mut self, pi: &mut PeerInfo) {
+        #[cfg(all(target_os = "linux", feature = "hwcodec"))]
+        if self.via_public_relay {
+            scrap::hwcodec::HwRamEncoder::set_public_relay(self.inner.id(), true);
+        }
+        let supported_encoding = scrap::codec::Encoder::supported_encoding();
+        self.last_supported_encoding = Some(supported_encoding.clone());
+        log::info!("peer info supported_encoding: {:?}", supported_encoding);
+        pi.encoding = Some(supported_encoding).into();
     }
 
     fn update_codec_on_login(&self) {

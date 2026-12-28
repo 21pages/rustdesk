@@ -276,7 +276,7 @@ impl HwRamEncoder {
     }
 
     fn uses_vaapi_cqp(codec: &CodecInfo) -> bool {
-        codec.name.contains("vaapi") && codec.rc.contains(&RC_CQ) && !codec.rc.contains(&RC_CBR)
+        codec.name.contains("vaapi") && codec.rc == [RC_CQ]
     }
 
     fn rate_control(config: &HwRamEncoderConfig) -> RateControl {
@@ -294,6 +294,7 @@ impl HwRamEncoder {
                     return RC_CQ;
                 }
             }
+            return RC_DEFAULT;
         }
         RC_CBR
     }
@@ -307,7 +308,7 @@ impl HwRamEncoder {
         // ratio lowers QP by six; this is a quality curve, not a bitrate cap.
         (DEFAULT_QP as f32 - 6.0 * (ratio / BR_BALANCED).log2())
             .round()
-            .clamp(1.0, 51.0) as i32
+            .clamp(16.0, 51.0) as i32
     }
 
     pub fn bitrate(name: &str, width: usize, height: usize, ratio: f32) -> u32 {
@@ -841,9 +842,8 @@ mod vaapi_tests {
                     ..Default::default()
                 },
                 CodecInfo {
-                    name: "hevc_vaapi".into(),
+                    name: "hevc_amf".into(),
                     format: DataFormat::H265,
-                    rc: vec![RC_CBR],
                     ..Default::default()
                 },
             ],
@@ -865,8 +865,8 @@ mod vaapi_tests {
     #[test]
     fn vaapi_quality_presets() {
         assert_eq!(HwRamEncoder::vaapi_qp(BR_BALANCED), 23);
-        assert!(HwRamEncoder::vaapi_qp(BR_BEST) < HwRamEncoder::vaapi_qp(BR_BALANCED));
-        assert!(HwRamEncoder::vaapi_qp(BR_BALANCED) < HwRamEncoder::vaapi_qp(BR_SPEED));
+        assert_eq!(HwRamEncoder::vaapi_qp(BR_BEST), 16);
+        assert_eq!(HwRamEncoder::vaapi_qp(BR_SPEED), 26);
     }
 
     #[test]
@@ -874,12 +874,12 @@ mod vaapi_tests {
         let mut previous = 51;
         for i in 1..=2000 {
             let qp = HwRamEncoder::vaapi_qp(i as f32 * 0.02);
-            assert!((1..=51).contains(&qp));
+            assert!((16..=51).contains(&qp));
             assert!(qp <= previous);
             previous = qp;
         }
         assert_eq!(HwRamEncoder::vaapi_qp(f32::MIN_POSITIVE), 51);
-        assert_eq!(HwRamEncoder::vaapi_qp(f32::MAX), 1);
+        assert_eq!(HwRamEncoder::vaapi_qp(f32::MAX), 16);
     }
 
     #[test]
